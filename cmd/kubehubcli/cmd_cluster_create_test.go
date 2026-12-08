@@ -1,0 +1,114 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/kubehub-io/kubehubcli/pkg/kubehubcli"
+)
+
+func TestClusterCreateCmdBuildsRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/apis/v202611/clusters" {
+			t.Errorf("request = %s %s, want POST /apis/v202611/clusters", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
+			t.Errorf("Authorization = %q, want Bearer test-token", got)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		if got := body["metadata"].(map[string]any)["name"]; got != "demo" {
+			t.Errorf("metadata.name = %v, want demo", got)
+		}
+		spec := body["spec"].(map[string]any)
+		if got := spec["region"]; got != "local" {
+			t.Errorf("spec.region = %v, want local", got)
+		}
+		if got := spec["network"].(map[string]any)["cni"]; got != "cilium" {
+			t.Errorf("spec.network.cni = %v, want cilium", got)
+		}
+		if got := spec["storageProfile"].(map[string]any)["backend"]; got != "local-path-provisioner" {
+			t.Errorf("spec.storageProfile.backend = %v, want local-path-provisioner", got)
+		}
+		controllers := spec["managedControllerProfile"].(map[string]any)["enabledControllers"].([]any)
+		if fmt.Sprint(controllers) != "[agent-sandbox cnpg]" {
+			t.Errorf("managed controllers = %v, want [agent-sandbox cnpg]", controllers)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"create", "--name", "demo", "--location", "local", "--managed-controllers", "agent-sandbox, cnpg"})
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got := output.String(); got != "Cluster demo created successfully\n" {
+		t.Errorf("output = %q", got)
+	}
+}
+
+func TestClusterCreateFromJSON(t *testing.T) {
+	const requestJSON = `{"metadata":{"name":"from-file"},"spec":{"region":"local"}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := new(bytes.Buffer)
+		_, _ = body.ReadFrom(r.Body)
+		if got := body.String(); got != requestJSON {
+			t.Errorf("request body = %q, want %q", got, requestJSON)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+
+	path := t.TempDir() + "/cluster.json"
+	if err := os.WriteFile(path, []byte(requestJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"create", "--from-json", path})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+}
+
+func TestClusterCreateFromJSONIsMutuallyExclusive(t *testing.T) {
+	cmd := clusterCmd(&kubehubcli.Config{})
+	cmd.SetArgs([]string{"create", "--from-json", "request.json", "--cni", "cilium"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--from-json cannot be used with --cni") {
+		t.Fatalf("Execute() error = %v, want --from-json conflict", err)
+	}
+}
+
+func TestServerInfoCmdPrintsMetadata(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/apis/v202611/metadata" {
+			t.Errorf("request = %s %s, want GET /apis/v202611/metadata", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
+			t.Errorf("Authorization = %q, want Bearer test-token", got)
+		}
+		fmt.Fprint(w, `{"regions":["local"]}`)
+	}))
+	defer server.Close()
+
+	cmd := serverInfoCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got := strings.TrimSpace(output.String()); got != "{\n  \"regions\": [\n    \"local\"\n  ]\n}" {
+		t.Errorf("output = %q", got)
+	}
+}

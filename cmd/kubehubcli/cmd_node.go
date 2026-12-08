@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -101,8 +100,7 @@ func nodeInfoCmd(cfg *kubehubcli.Config) *cobra.Command {
 			defer resp.Body.Close()
 
 			if resp.StatusCode != http.StatusOK {
-				body, _ := io.ReadAll(resp.Body)
-				errorExit("%s", string(body))
+				errorExit("%s", v202611.ParseErrorResponse(resp))
 			}
 
 			if node != "" {
@@ -188,8 +186,7 @@ func nodeDeleteCmd(cfg *kubehubcli.Config) *cobra.Command {
 			defer resp.Body.Close()
 
 			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-				body, _ := io.ReadAll(resp.Body)
-				errorExit("%s", string(body))
+				errorExit("%s", v202611.ParseErrorResponse(resp))
 			}
 
 			slog.Info(fmt.Sprintf("Node %q deleted from cluster %q", node, cluster))
@@ -244,8 +241,7 @@ func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 			defer resp.Body.Close()
 
 			if resp.StatusCode != http.StatusOK {
-				body, _ := io.ReadAll(resp.Body)
-				errorExit("%s", string(body))
+				errorExit("%s", v202611.ParseErrorResponse(resp))
 			}
 
 			var nodeInfo v202611.Node
@@ -259,8 +255,7 @@ func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 			}
 			defer clusterResp.Body.Close()
 			if clusterResp.StatusCode != http.StatusOK {
-				body, _ := io.ReadAll(clusterResp.Body)
-				errorExit("%s", string(body))
+				errorExit("%s", v202611.ParseErrorResponse(clusterResp))
 			}
 			var clusterInfo v202611.Cluster
 			if err := json.NewDecoder(clusterResp.Body).Decode(&clusterInfo); err != nil {
@@ -337,8 +332,7 @@ func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 			defer putResp.Body.Close()
 
 			if putResp.StatusCode != http.StatusOK && putResp.StatusCode != http.StatusNoContent {
-				body, _ := io.ReadAll(putResp.Body)
-				errorExit("%s", string(body))
+				errorExit("%s", v202611.ParseErrorResponse(putResp))
 			}
 
 			slog.Info(fmt.Sprintf("Node %s reconciled successfully", node))

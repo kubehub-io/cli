@@ -39,6 +39,7 @@ func main() {
 	rootCmd.AddCommand(resetCmd(cfg))
 	rootCmd.AddCommand(destroyCmd(cfg))
 	rootCmd.AddCommand(inspectCmd())
+	rootCmd.AddCommand(serverInfoCmd(cfg))
 	rootCmd.AddCommand(clusterCmd(cfg))
 	rootCmd.AddCommand(nodeCmd(cfg))
 
