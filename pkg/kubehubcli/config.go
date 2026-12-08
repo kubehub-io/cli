@@ -19,7 +19,7 @@ func (c *Config) setDefaults() {
 		c.Issuer = "https://login.kubehub.io/realms/Kubehub"
 	}
 	if c.ClientID == "" {
-		c.ClientID = "publicClient"
+		c.ClientID = "cli"
 	}
 	if c.Server == "" {
 		c.Server = "https://api.kubehub.io"
