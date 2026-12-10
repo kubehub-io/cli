@@ -21,6 +21,21 @@ func TestGvisorArch(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestGvisorVersionAtLeast(t *testing.T) {
+	tests := []struct {
+		version string
+		want    bool
+	}{
+		{"runsc version release-20261116.0", false},
+		{"release-20261130.0", true},
+		{"runsc version release-20261207.2", true},
+		{"unknown", false},
+	}
+	for _, tt := range tests {
+		require.Equal(t, tt.want, gvisorVersionAtLeast(tt.version, GvisorMinimumRelease), tt.version)
+	}
+}
+
 func TestContainerdMajorVersion(t *testing.T) {
 	tests := []struct {
 		version string

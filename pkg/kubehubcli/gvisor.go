@@ -16,6 +16,7 @@ import (
 )
 
 var containerdVersionRe = regexp.MustCompile(`\bv(\d+)\.(\d+)`)
+var gvisorReleaseVersionRe = regexp.MustCompile(`\brelease-(\d{8})\.(\d+)\b`)
 
 // gvisorArch maps the Go architecture onto the architecture name used by the
 // gVisor release bucket.
@@ -54,15 +55,50 @@ func containerdCRICPlugin(info *ContainerdInfo) string {
 	return containerdCRICPluginV2
 }
 
+// installedGvisorVersion returns the release reported by runsc, or an empty
+// string if runsc is missing, cannot be executed, or reports an unrecognized
+// version.
+func installedGvisorVersion() string {
+	output, err := exec.Command(RunscBinaryPath, "--version").CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	match := gvisorReleaseVersionRe.FindStringSubmatch(string(output))
+	if match == nil {
+		return ""
+	}
+	return match[0]
+}
+
+func gvisorVersionAtLeast(version, minimum string) bool {
+	versionMatch := gvisorReleaseVersionRe.FindStringSubmatch(version)
+	minimumMatch := gvisorReleaseVersionRe.FindStringSubmatch(minimum)
+	if versionMatch == nil || minimumMatch == nil {
+		return false
+	}
+	if versionMatch[1] != minimumMatch[1] {
+		return versionMatch[1] > minimumMatch[1]
+	}
+	versionPoint, err := strconv.Atoi(versionMatch[2])
+	if err != nil {
+		return false
+	}
+	minimumPoint, err := strconv.Atoi(minimumMatch[2])
+	if err != nil {
+		return false
+	}
+	return versionPoint >= minimumPoint
+}
+
 // gvisorInstalled reports whether runsc, the containerd shim and the gVisor
-// sidecars are all present.
+// sidecars are present and runsc is at or above the minimum secure release.
 func gvisorInstalled() bool {
 	for _, path := range []string{RunscBinaryPath, RunscShimBinaryPath, RunscSentryBinaryPath} {
 		if _, err := os.Stat(path); err != nil {
 			return false
 		}
 	}
-	return true
+	return gvisorVersionAtLeast(installedGvisorVersion(), GvisorMinimumRelease)
 }
 
 // installGvisor downloads the latest gVisor release and installs runsc, the
@@ -71,9 +107,13 @@ func gvisorInstalled() bool {
 func installGvisor() error {
 	slog.Info("--- Installing gVisor ---")
 
+	currentVersion := installedGvisorVersion()
 	if gvisorInstalled() {
-		slog.Info("gVisor already installed, skipping installation")
+		slog.Info(fmt.Sprintf("gVisor %s already installed, skipping installation", currentVersion))
 		return nil
+	}
+	if currentVersion != "" {
+		slog.Info(fmt.Sprintf("Updating gVisor %s to the latest release (minimum required: %s)", currentVersion, GvisorMinimumRelease))
 	}
 
 	arch, err := gvisorArch(runtime.GOARCH)
@@ -134,7 +174,11 @@ func installGvisor() error {
 	if err != nil {
 		return fmt.Errorf("verify runsc: %w", err)
 	}
-	slog.Info(fmt.Sprintf("gVisor installed: %s", strings.TrimSpace(string(output))))
+	installedVersion := strings.TrimSpace(string(output))
+	if !gvisorVersionAtLeast(installedVersion, GvisorMinimumRelease) {
+		return fmt.Errorf("installed gVisor version %q is below the required minimum %s", installedVersion, GvisorMinimumRelease)
+	}
+	slog.Info(fmt.Sprintf("gVisor installed: %s", installedVersion))
 
 	return nil
 }

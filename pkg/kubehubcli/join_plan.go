@@ -276,9 +276,14 @@ func NewReconcilePlan(info *HostInfo, installGvisor bool, targetKubeletVersion s
 		}
 	}
 	if installGvisor && !gvisorInstalled() {
+		currentVersion := installedGvisorVersion()
+		summary := "Install gVisor runtime (runsc)"
+		if currentVersion != "" {
+			summary = fmt.Sprintf("Update gVisor runtime from %s", currentVersion)
+		}
 		plan.Software = append(plan.Software, JoinPlanItem{
-			Summary:     "Install gVisor runtime (runsc)",
-			Description: "Download runsc and register the containerd runtime handler",
+			Summary:     summary,
+			Description: fmt.Sprintf("Download the latest runsc, containerd shim and sidecars (minimum %s)", GvisorMinimumRelease),
 		})
 	}
 	plan.Config = append(plan.Config, JoinPlanItem{
