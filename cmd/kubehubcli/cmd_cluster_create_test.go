@@ -90,6 +90,74 @@ func TestClusterCreateFromJSONIsMutuallyExclusive(t *testing.T) {
 	}
 }
 
+func TestClusterCreateReconcilesExistingCluster(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/apis/v202611/clusters":
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprint(w, `{"error":{"code":"ALREADY_EXISTS","message":"cluster already exists"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/v202611/clusters/demo":
+			fmt.Fprint(w, `{
+				"metadata":{"name":"demo","etag":"etag-1"},
+				"spec":{
+					"region":"old-region",
+					"network":{"cni":"cilium","podCIDR":"10.10.0.0/16","serviceCIDR":"10.20.0.0/16"},
+					"storageProfile":{"backend":"local-path-provisioner"},
+					"monitoringProfile":{"enabled":true},
+					"managedControllerProfile":{"enabledControllers":["cnpg"]}
+				}
+			}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/apis/v202611/clusters/demo":
+			if got := r.Header.Get("If-Match"); got != "etag-1" {
+				t.Errorf("If-Match = %q, want etag-1", got)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode update body: %v", err)
+			}
+			spec := body["spec"].(map[string]any)
+			if got := spec["region"]; got != "new-region" {
+				t.Errorf("spec.region = %v, want new-region", got)
+			}
+			network := spec["network"].(map[string]any)
+			if got := network["cni"]; got != "flannel" {
+				t.Errorf("spec.network.cni = %v, want flannel", got)
+			}
+			if got := network["podCIDR"]; got != "10.10.0.0/16" {
+				t.Errorf("spec.network.podCIDR = %v, want preserved CIDR", got)
+			}
+			if got := spec["storageProfile"].(map[string]any)["backend"]; got != "longhorn" {
+				t.Errorf("storage backend = %v, want longhorn", got)
+			}
+			if got := spec["monitoringProfile"].(map[string]any)["enabled"]; got != true {
+				t.Errorf("monitoring enabled = %v, want preserved true", got)
+			}
+			controllers := spec["managedControllerProfile"].(map[string]any)["enabledControllers"].([]any)
+			if fmt.Sprint(controllers) != "[cnpg]" {
+				t.Errorf("managed controllers = %v, want preserved [cnpg]", controllers)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{
+		"create", "--name", "demo", "--location", "new-region",
+		"--cni", "flannel", "--storage", "longhorn", "--reconcile",
+	})
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got := output.String(); got != "Cluster demo already existed; reconciled successfully\n" {
+		t.Errorf("output = %q", got)
+	}
+}
+
 func TestServerInfoCmdPrintsMetadata(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/apis/v202611/metadata" {

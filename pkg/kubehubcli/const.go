@@ -22,6 +22,10 @@ const (
 	// GvisorReleaseURLBase is the gVisor release bucket. The path suffix is the
 	// gVisor architecture name, see gvisorArch.
 	GvisorReleaseURLBase = "https://storage.googleapis.com/gvisor/releases/release/latest"
+	// GvisorMinimumRelease contains the fixes for the published gVisor escape
+	// chain. Install from the latest channel, and never treat an older release
+	// as current.
+	GvisorMinimumRelease = "release-20261130.0"
 
 	// GvisorBinDir is where the gVisor release tarball is unpacked to. runsc
 	// resolves gvisor-bin/ relative to its own binary, so these must stay

@@ -34,6 +34,7 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			fromJSON, _ := cmd.Flags().GetString("from-json")
 			fromJSONProvided := cmd.Flags().Changed("from-json")
+			reconcileExisting, _ := cmd.Flags().GetBool("reconcile")
 			name, _ := cmd.Flags().GetString("name")
 			location, _ := cmd.Flags().GetString("location")
 			cni, _ := cmd.Flags().GetString("cni")
@@ -50,6 +51,7 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 			}
 
 			var requestBody []byte
+			var desiredRequest v202611.ClusterRequest
 			if fromJSONProvided {
 				var err error
 				requestBody, err = os.ReadFile(fromJSON)
@@ -58,6 +60,14 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 				}
 				if !json.Valid(requestBody) {
 					return fmt.Errorf("cluster JSON file %q does not contain valid JSON", fromJSON)
+				}
+				if reconcileExisting {
+					if err := json.Unmarshal(requestBody, &desiredRequest); err != nil {
+						return fmt.Errorf("decode cluster JSON file for reconciliation: %w", err)
+					}
+					if desiredRequest.Metadata == nil || desiredRequest.Metadata.Name == nil || strings.TrimSpace(*desiredRequest.Metadata.Name) == "" {
+						return fmt.Errorf("--from-json with --reconcile requires metadata.name")
+					}
 				}
 			} else {
 				if name == "" || location == "" {
@@ -88,12 +98,12 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 					}
 				}
 
-				request := v202611.ClusterRequest{
+				desiredRequest = v202611.ClusterRequest{
 					Metadata: &v202611.ClusterMetadata{Name: &name},
 					Spec:     spec,
 				}
 				var err error
-				requestBody, err = json.Marshal(request)
+				requestBody, err = json.Marshal(desiredRequest)
 				if err != nil {
 					return fmt.Errorf("encode cluster request: %w", err)
 				}
@@ -109,15 +119,34 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 				return fmt.Errorf("create cluster: %w", err)
 			}
 			defer resp.Body.Close()
+			authHeader := withBearerToken(token)
+			if resp.StatusCode == http.StatusConflict && reconcileExisting {
+				if name == "" && desiredRequest.Metadata != nil && desiredRequest.Metadata.Name != nil {
+					name = *desiredRequest.Metadata.Name
+				}
+				if strings.TrimSpace(name) == "" {
+					return fmt.Errorf("cannot reconcile existing cluster: cluster name is missing")
+				}
+				resp.Body.Close()
+				if err := reconcileExistingCluster(ctx, client, name, desiredRequest, authHeader); err != nil {
+					return err
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Cluster %s already existed; reconciled successfully\n", name)
+				return err
+			}
 			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 				return fmt.Errorf("create cluster: %s", v202611.ParseErrorResponse(resp))
 			}
 
 			if name == "" {
-				var request v202611.ClusterRequest
-				_ = json.Unmarshal(requestBody, &request)
-				if request.Metadata != nil && request.Metadata.Name != nil {
-					name = *request.Metadata.Name
+				if desiredRequest.Metadata != nil && desiredRequest.Metadata.Name != nil {
+					name = *desiredRequest.Metadata.Name
+				} else if fromJSONProvided {
+					var request v202611.ClusterRequest
+					_ = json.Unmarshal(requestBody, &request)
+					if request.Metadata != nil && request.Metadata.Name != nil {
+						name = *request.Metadata.Name
+					}
 				}
 			}
 			if name == "" {
@@ -134,7 +163,102 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd.Flags().String("storage", "local-path-provisioner", "Storage backend (longhorn or local-path-provisioner)")
 	cmd.Flags().String("managed-controllers", "", "Comma-separated managed controllers to enable")
 	cmd.Flags().String("from-json", "", "Create from a JSON request file (mutually exclusive with other create flags)")
+	cmd.Flags().Bool("reconcile", false, "If the cluster already exists, apply the requested settings and reconcile it")
 	return cmd
+}
+
+func reconcileExistingCluster(ctx context.Context, client *v202611.Client, name string, desired v202611.ClusterRequest, authHeader v202611.RequestEditorFn) error {
+	getResp, err := client.GetCluster(ctx, name, authHeader)
+	if err != nil {
+		return fmt.Errorf("get existing cluster %q: %w", name, err)
+	}
+	defer getResp.Body.Close()
+	if getResp.StatusCode != http.StatusOK {
+		return fmt.Errorf("get existing cluster %q: %s", name, v202611.ParseErrorResponse(getResp))
+	}
+
+	var existing v202611.Cluster
+	if err := json.NewDecoder(getResp.Body).Decode(&existing); err != nil {
+		return fmt.Errorf("decode existing cluster %q: %w", name, err)
+	}
+	request := mergeClusterRequest(existing, desired)
+
+	updateResp, err := client.UpdateCluster(ctx, name, request, authHeader, func(ctx context.Context, req *http.Request) error {
+		if existing.Metadata != nil && existing.Metadata.Etag != nil && *existing.Metadata.Etag != "" {
+			req.Header.Set("If-Match", *existing.Metadata.Etag)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("reconcile existing cluster %q: %w", name, err)
+	}
+	defer updateResp.Body.Close()
+	if updateResp.StatusCode != http.StatusOK && updateResp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("reconcile existing cluster %q: %s", name, v202611.ParseErrorResponse(updateResp))
+	}
+	return nil
+}
+
+func mergeClusterRequest(existing v202611.Cluster, desired v202611.ClusterRequest) v202611.ClusterRequest {
+	metadata := existing.Metadata
+	if metadata == nil {
+		metadata = &v202611.ClusterMetadata{}
+	}
+	if desired.Metadata != nil && desired.Metadata.Name != nil {
+		metadata.Name = desired.Metadata.Name
+	}
+
+	spec := existing.Spec
+	if spec == nil {
+		spec = &v202611.ClusterSpec{}
+	}
+	if desired.Spec != nil {
+		if desired.Spec.Region != nil {
+			spec.Region = desired.Spec.Region
+		}
+		if desired.Spec.Network != nil {
+			if spec.Network == nil {
+				spec.Network = &v202611.Network{}
+			}
+			if desired.Spec.Network.Cni != nil {
+				spec.Network.Cni = desired.Spec.Network.Cni
+			}
+			if desired.Spec.Network.KubeDNSServiceIP != nil {
+				spec.Network.KubeDNSServiceIP = desired.Spec.Network.KubeDNSServiceIP
+			}
+			if desired.Spec.Network.PodCIDR != nil {
+				spec.Network.PodCIDR = desired.Spec.Network.PodCIDR
+			}
+			if desired.Spec.Network.ServiceCIDR != nil {
+				spec.Network.ServiceCIDR = desired.Spec.Network.ServiceCIDR
+			}
+		}
+		if desired.Spec.StorageProfile != nil {
+			if spec.StorageProfile == nil {
+				spec.StorageProfile = &v202611.StorageProfile{}
+			}
+			if desired.Spec.StorageProfile.Backend != nil {
+				spec.StorageProfile.Backend = desired.Spec.StorageProfile.Backend
+			}
+		}
+		if desired.Spec.MonitoringProfile != nil {
+			if spec.MonitoringProfile == nil {
+				spec.MonitoringProfile = &v202611.MonitoringProfile{}
+			}
+			if desired.Spec.MonitoringProfile.Enabled != nil {
+				spec.MonitoringProfile.Enabled = desired.Spec.MonitoringProfile.Enabled
+			}
+		}
+		if desired.Spec.ManagedControllerProfile != nil {
+			if spec.ManagedControllerProfile == nil {
+				spec.ManagedControllerProfile = &v202611.ManagedControllerProfile{}
+			}
+			if desired.Spec.ManagedControllerProfile.EnabledControllers != nil {
+				spec.ManagedControllerProfile.EnabledControllers = desired.Spec.ManagedControllerProfile.EnabledControllers
+			}
+		}
+	}
+	return v202611.ClusterRequest{Metadata: metadata, Spec: spec}
 }
 
 func parseManagedControllerList(value string) ([]string, error) {
