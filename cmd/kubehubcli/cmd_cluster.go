@@ -4,16 +4,166 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	v202611 "github.com/kubehub-io/kubehubcli/pkg/clientlib/v202611"
 	"github.com/kubehub-io/kubehubcli/pkg/kubehubcli"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
+
+// clusterPollInterval is how often --wait polls for status.publicDns.
+// It is a variable so tests can poll fast instead of really sleeping.
+var clusterPollInterval = 10 * time.Second
+
+const clusterOutputFlagHelp = "Output format (text|json|yaml); json/yaml emits only the Cluster document in API wire format (canonical field: status.publicDns) to stdout, logs go to stderr, e.g. 'kubehubcli cluster create -o json ... | jq -r .status.publicDns'"
+
+const clusterWaitFlagHelp = "Wait until status.publicDns is populated, polling every 10s, e.g. 'kubehubcli cluster create --wait -o json ... | jq -r .status.publicDns'"
+
+func validateClusterOutput(output string) error {
+	switch output {
+	case "text", "json", "yaml":
+		return nil
+	default:
+		return fmt.Errorf("invalid --output %q: must be text, json, or yaml", output)
+	}
+}
+
+func clusterOutputIsStructured(output string) bool {
+	return output == "json" || output == "yaml"
+}
+
+func validateClusterWait(wait bool, timeout time.Duration) error {
+	if wait && timeout <= 0 {
+		return fmt.Errorf("--wait-timeout must be positive when --wait is set")
+	}
+	return nil
+}
+
+func clusterNameOf(cluster *v202611.Cluster) string {
+	if cluster != nil && cluster.Metadata != nil && cluster.Metadata.Name != nil {
+		return *cluster.Metadata.Name
+	}
+	return ""
+}
+
+func clusterPublicDNSOf(cluster *v202611.Cluster) string {
+	if cluster != nil && cluster.Status != nil && cluster.Status.PublicDns != nil {
+		return *cluster.Status.PublicDns
+	}
+	return ""
+}
+
+func clusterStateOf(cluster *v202611.Cluster) string {
+	if cluster != nil && cluster.Status != nil && cluster.Status.State != nil {
+		return *cluster.Status.State
+	}
+	return ""
+}
+
+// renderClusterObject writes cluster in json/yaml API wire format. Routing
+// YAML through JSON preserves canonical wire keys such as publicDns, which
+// yaml.v3 would otherwise derive from Go field names (publicdns).
+func renderClusterObject(cmd *cobra.Command, cluster v202611.Cluster, output string) error {
+	switch output {
+	case "text":
+		return nil
+	case "json":
+		data, err := json.MarshalIndent(cluster, "", "  ")
+		if err != nil {
+			return fmt.Errorf("format cluster as json: %w", err)
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), string(data))
+		return err
+	case "yaml":
+		data, err := json.Marshal(cluster)
+		if err != nil {
+			return fmt.Errorf("format cluster as yaml: %w", err)
+		}
+		var document any
+		if err := json.Unmarshal(data, &document); err != nil {
+			return fmt.Errorf("format cluster as yaml: %w", err)
+		}
+		data, err = yaml.Marshal(document)
+		if err != nil {
+			return fmt.Errorf("format cluster as yaml: %w", err)
+		}
+		_, err = cmd.OutOrStdout().Write(data)
+		return err
+	default:
+		return fmt.Errorf("invalid --output %q: must be text, json, or yaml", output)
+	}
+}
+
+func getClusterByName(ctx context.Context, client *v202611.Client, name string, authHeader v202611.RequestEditorFn) (v202611.Cluster, error) {
+	resp, err := client.GetCluster(ctx, name, authHeader)
+	if err != nil {
+		return v202611.Cluster{}, fmt.Errorf("get cluster %q: %w", name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return v202611.Cluster{}, fmt.Errorf("get cluster %q: %s", name, v202611.ParseErrorResponse(resp))
+	}
+	var cluster v202611.Cluster
+	if err := json.NewDecoder(resp.Body).Decode(&cluster); err != nil {
+		return v202611.Cluster{}, fmt.Errorf("decode cluster %q: %w", name, err)
+	}
+	return cluster, nil
+}
+
+func waitForClusterPublicDNS(ctx context.Context, client *v202611.Client, name string, initial v202611.Cluster, timeout time.Duration, authHeader v202611.RequestEditorFn) (v202611.Cluster, error) {
+	if timeout <= 0 {
+		return initial, fmt.Errorf("--wait-timeout must be positive when --wait is set")
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	timeoutErr := func(current *v202611.Cluster) error {
+		return fmt.Errorf("timed out waiting for cluster %q public DNS after %s: last known state=%q publicDns=%q", name, timeout, clusterStateOf(current), clusterPublicDNSOf(current))
+	}
+
+	current := initial
+	attempt := 0
+	for clusterPublicDNSOf(&current) == "" {
+		attempt++
+		slog.Info("waiting for cluster public DNS", "cluster", name, "attempt", attempt, "state", clusterStateOf(&current), "publicDns", clusterPublicDNSOf(&current))
+		select {
+		case <-waitCtx.Done():
+			return current, timeoutErr(&current)
+		default:
+		}
+
+		next, err := getClusterByName(waitCtx, client, name, authHeader)
+		if err != nil {
+			if waitCtx.Err() != nil {
+				return current, timeoutErr(&current)
+			}
+			slog.Warn("failed to get cluster while waiting for public DNS", "cluster", name, "attempt", attempt, "error", err)
+		} else {
+			current = next
+			if clusterPublicDNSOf(&current) != "" {
+				slog.Info("cluster public DNS is ready", "cluster", name, "publicDns", clusterPublicDNSOf(&current))
+				break
+			}
+		}
+
+		timer := time.NewTimer(clusterPollInterval)
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			return current, timeoutErr(&current)
+		case <-timer.C:
+		}
+	}
+	return current, nil
+}
 
 func clusterCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd := &cobra.Command{
@@ -31,7 +181,19 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 		Use:   "create",
 		Short: "Create a cluster",
 		Args:  cobra.NoArgs,
+		// Keep stdout clean for -o json/yaml pipelines even on error:
+		// cobra would otherwise print usage to stdout.
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			output, _ := cmd.Flags().GetString("output")
+			if err := validateClusterOutput(output); err != nil {
+				return err
+			}
+			wait, _ := cmd.Flags().GetBool("wait")
+			waitTimeout, _ := cmd.Flags().GetDuration("wait-timeout")
+			if err := validateClusterWait(wait, waitTimeout); err != nil {
+				return err
+			}
 			fromJSON, _ := cmd.Flags().GetString("from-json")
 			fromJSONProvided := cmd.Flags().Changed("from-json")
 			reconcileExisting, _ := cmd.Flags().GetBool("reconcile")
@@ -131,6 +293,22 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 				if err := reconcileExistingCluster(ctx, client, name, desiredRequest, authHeader); err != nil {
 					return err
 				}
+				if clusterOutputIsStructured(output) || wait {
+					reconciled, err := getClusterByName(ctx, client, name, authHeader)
+					if err != nil {
+						return err
+					}
+					if wait {
+						reconciled, err = waitForClusterPublicDNS(ctx, client, name, reconciled, waitTimeout, authHeader)
+						if err != nil {
+							return err
+						}
+					}
+					if clusterOutputIsStructured(output) {
+						slog.Info(fmt.Sprintf("Cluster %s already existed; reconciled successfully", name))
+						return renderClusterObject(cmd, reconciled, output)
+					}
+				}
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Cluster %s already existed; reconciled successfully\n", name)
 				return err
 			}
@@ -138,6 +316,16 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 				return fmt.Errorf("create cluster: %s", v202611.ParseErrorResponse(resp))
 			}
 
+			var created v202611.Cluster
+			if clusterOutputIsStructured(output) || wait {
+				if err := json.NewDecoder(resp.Body).Decode(&created); err != nil && !errors.Is(err, io.EOF) {
+					return fmt.Errorf("decode create cluster response: %w", err)
+				}
+			}
+
+			if responseName := clusterNameOf(&created); responseName != "" {
+				name = responseName
+			}
 			if name == "" {
 				if desiredRequest.Metadata != nil && desiredRequest.Metadata.Name != nil {
 					name = *desiredRequest.Metadata.Name
@@ -148,6 +336,24 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 						name = *request.Metadata.Name
 					}
 				}
+			}
+			if wait {
+				if strings.TrimSpace(name) == "" {
+					return fmt.Errorf("cannot wait for cluster public DNS: cluster name is missing")
+				}
+				var err error
+				created, err = waitForClusterPublicDNS(ctx, client, name, created, waitTimeout, authHeader)
+				if err != nil {
+					return err
+				}
+			}
+			if clusterOutputIsStructured(output) {
+				if name == "" {
+					slog.Info("Cluster created successfully")
+				} else {
+					slog.Info(fmt.Sprintf("Cluster %s created successfully", name))
+				}
+				return renderClusterObject(cmd, created, output)
 			}
 			if name == "" {
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), "Cluster created successfully")
@@ -164,6 +370,9 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd.Flags().String("managed-controllers", "", "Comma-separated managed controllers to enable")
 	cmd.Flags().String("from-json", "", "Create from a JSON request file (mutually exclusive with other create flags)")
 	cmd.Flags().Bool("reconcile", false, "If the cluster already exists, apply the requested settings and reconcile it")
+	cmd.Flags().StringP("output", "o", "text", clusterOutputFlagHelp)
+	cmd.Flags().Bool("wait", false, clusterWaitFlagHelp)
+	cmd.Flags().Duration("wait-timeout", 10*time.Minute, "Maximum duration to wait for status.publicDns when --wait is set")
 	return cmd
 }
 
@@ -278,43 +487,56 @@ func clusterInfoCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "info",
 		Short: "Show cluster information",
-		Run: func(cmd *cobra.Command, args []string) {
+		// Keep stdout clean for -o json/yaml pipelines even on error:
+		// cobra would otherwise print usage to stdout.
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			output, _ := cmd.Flags().GetString("output")
+			if err := validateClusterOutput(output); err != nil {
+				return err
+			}
+			wait, _ := cmd.Flags().GetBool("wait")
+			waitTimeout, _ := cmd.Flags().GetDuration("wait-timeout")
+			if err := validateClusterWait(wait, waitTimeout); err != nil {
+				return err
+			}
+
 			cluster, _ := cmd.Flags().GetString("cluster")
 			if cluster == "" {
-				cmd.Help()
-				os.Exit(1)
+				return fmt.Errorf("--cluster is required")
 			}
 
 			ctx := context.Background()
 
 			client, token, err := getAuthenticatedClient(ctx, cfg)
 			if err != nil {
-				errorExit("%v", err)
+				return err
 			}
 
 			authHeader := withBearerToken(token)
 
-			resp, err := client.GetCluster(ctx, cluster, authHeader)
+			clusterInfo, err := getClusterByName(ctx, client, cluster, authHeader)
 			if err != nil {
-				errorExit("get cluster: %v", err)
-			}
-			defer resp.Body.Close()
-
-			if resp.StatusCode != http.StatusOK {
-				errorExit("%s", v202611.ParseErrorResponse(resp))
+				return err
 			}
 
-			var clusterInfo v202611.Cluster
-			if err := json.NewDecoder(resp.Body).Decode(&clusterInfo); err != nil {
-				errorExit("decode response: %v", err)
+			if wait {
+				clusterInfo, err = waitForClusterPublicDNS(ctx, client, cluster, clusterInfo, waitTimeout, authHeader)
+				if err != nil {
+					return err
+				}
+			}
+
+			if clusterOutputIsStructured(output) {
+				return renderClusterObject(cmd, clusterInfo, output)
 			}
 
 			slog.Info("=== Cluster Information ===")
-			if clusterInfo.Metadata.Name != nil {
+			if clusterInfo.Metadata != nil && clusterInfo.Metadata.Name != nil {
 				slog.Info(fmt.Sprintf("Name: %s", *clusterInfo.Metadata.Name))
 			}
 
-			if clusterInfo.Spec.Region != nil {
+			if clusterInfo.Spec != nil && clusterInfo.Spec.Region != nil {
 				slog.Info(fmt.Sprintf("Region: %s", *clusterInfo.Spec.Region))
 			}
 			if clusterInfo.Status != nil && clusterInfo.Status.PublicDns != nil {
@@ -330,9 +552,13 @@ func clusterInfoCmd(cfg *kubehubcli.Config) *cobra.Command {
 					slog.Info(fmt.Sprintf("Service CIDR: %s", *clusterInfo.Spec.Network.ServiceCIDR))
 				}
 			}
+			return nil
 		},
 	}
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
+	cmd.Flags().StringP("output", "o", "text", "Output format (text|json|yaml); json/yaml emits only the Cluster document in API wire format (canonical field: status.publicDns) to stdout, logs go to stderr, e.g. 'kubehubcli cluster info -o json ... | jq -r .status.publicDns'")
+	cmd.Flags().Bool("wait", false, "Wait until status.publicDns is populated, polling every 10s, e.g. 'kubehubcli cluster info --wait -o json ... | jq -r .status.publicDns'")
+	cmd.Flags().Duration("wait-timeout", 10*time.Minute, "Maximum duration to wait for status.publicDns when --wait is set")
 	cmd.MarkFlagRequired("cluster")
 	return cmd
 }
