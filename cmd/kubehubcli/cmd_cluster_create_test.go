@@ -463,3 +463,193 @@ func TestClusterCreateInvalidOutput(t *testing.T) {
 		t.Fatalf("Execute() error = %v, want invalid --output error", err)
 	}
 }
+
+func TestGlobalOutputFlagBeforeSubcommand(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, clusterJSON("global.example.com", "ready"))
+	}))
+	defer server.Close()
+
+	cmd := newRootCmd(&kubehubcli.Config{Server: server.URL})
+	cmd.SetArgs([]string{"-o", "json", "cluster", "info", "--cluster", "demo", "--token", "test-token"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	name, publicDNS, _ := decodeClusterStdout(t, output.String())
+	if name != "demo" || publicDNS != "global.example.com" {
+		t.Errorf("decoded cluster = %q/%q, want demo/global.example.com", name, publicDNS)
+	}
+}
+
+func TestOutputFlagBetweenGroupAndLeaf(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, clusterJSON("group.example.com", "ready"))
+	}))
+	defer server.Close()
+
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"-o", "json", "info", "--cluster", "demo"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	_, publicDNS, _ := decodeClusterStdout(t, output.String())
+	if publicDNS != "group.example.com" {
+		t.Errorf("publicDns = %q, want group.example.com", publicDNS)
+	}
+}
+
+func TestServerInfoYAMLOutput(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"regions":["local","eu"]}`)
+	}))
+	defer server.Close()
+
+	cmd := serverInfoCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"-o", "yaml"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !strings.Contains(output.String(), "regions:") || !strings.Contains(output.String(), "local") {
+		t.Errorf("yaml output = %q, want regions document", output.String())
+	}
+}
+
+func nodeJSON(name string) string {
+	return fmt.Sprintf(`{"metadata":{"name":%q},"spec":{"os":"ubuntu","arch":"amd64","meta":{"ipv4":"10.0.0.5"}}}`, name)
+}
+
+func TestNodeInfoJSONOutput(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/apis/v202611/clusters/demo/nodes/node1" {
+			t.Errorf("request = %s %s, want GET node", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, nodeJSON("node1"))
+	}))
+	defer server.Close()
+
+	cmd := nodeCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"info", "--cluster", "demo", "--node", "node1", "-o", "json"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	var doc struct {
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			OS string `json:"os"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &doc); err != nil {
+		t.Fatalf("stdout does not parse as JSON: %v\n%s", err, output.String())
+	}
+	if doc.Metadata.Name != "node1" || doc.Spec.OS != "ubuntu" {
+		t.Errorf("decoded node = %q/%q, want node1/ubuntu", doc.Metadata.Name, doc.Spec.OS)
+	}
+}
+
+func TestNodeInfoListJSONOutput(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/apis/v202611/clusters/demo/nodes" {
+			t.Errorf("request = %s %s, want GET nodes", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, "["+nodeJSON("node1")+","+nodeJSON("node2")+"]")
+	}))
+	defer server.Close()
+
+	cmd := nodeCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"info", "--cluster", "demo", "-o", "json"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	var docs []struct {
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &docs); err != nil {
+		t.Fatalf("stdout does not parse as JSON array: %v\n%s", err, output.String())
+	}
+	if len(docs) != 2 || docs[0].Metadata.Name != "node1" || docs[1].Metadata.Name != "node2" {
+		t.Errorf("decoded nodes = %+v, want [node1 node2]", docs)
+	}
+}
+
+func TestInspectJSONOutput(t *testing.T) {
+	origDetect := detectHostOnNode
+	detectHostOnNode = func() (*kubehubcli.HostInfo, error) {
+		return &kubehubcli.HostInfo{
+			HostIPs:    []string{"10.0.0.5"},
+			OS:         "linux",
+			Arch:       "amd64",
+			Kernel:     "6.8.0",
+			Containerd: &kubehubcli.ContainerdInfo{Version: "2.0.0", State: "running"},
+			Kubelet:    &kubehubcli.KubeletInfo{Version: "v1.32.0", State: "running"},
+		}, nil
+	}
+	t.Cleanup(func() { detectHostOnNode = origDetect })
+
+	cmd := inspectCmd()
+	cmd.SetArgs([]string{"-o", "json"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(output.Bytes(), &doc); err != nil {
+		t.Fatalf("stdout does not parse as JSON: %v\n%s", err, output.String())
+	}
+	if doc["os"] != "linux" || doc["arch"] != "amd64" {
+		t.Errorf("decoded inspect os/arch = %v/%v, want linux/amd64", doc["os"], doc["arch"])
+	}
+	containerd, ok := doc["containerd"].(map[string]any)
+	if !ok || containerd["version"] != "2.0.0" {
+		t.Errorf("containerd = %v, want version 2.0.0", doc["containerd"])
+	}
+}
+
+func TestNodeDeleteJSONOutput(t *testing.T) {
+	kubehubcli.SetAutoAccept(true)
+	t.Cleanup(func() { kubehubcli.SetAutoAccept(false) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/apis/v202611/clusters/demo/nodes/node1" {
+			t.Errorf("request = %s %s, want DELETE node", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	cmd := nodeCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"delete", "--cluster", "demo", "--node", "node1", "-o", "json"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(output.Bytes(), &doc); err != nil {
+		t.Fatalf("stdout does not parse as JSON: %v\n%s", err, output.String())
+	}
+	if doc["deleted"] != true || doc["node"] != "node1" || doc["cluster"] != "demo" {
+		t.Errorf("decoded result = %v, want cluster=demo node=node1 deleted=true", doc)
+	}
+}

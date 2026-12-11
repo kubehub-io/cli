@@ -25,6 +25,10 @@ This is a destructive operation that will:
   - Delete the cluster itself
   - All workloads running on this node will be terminated.`,
 		Run: func(cmd *cobra.Command, args []string) {
+			output, err := validatedOutputFormat()
+			if err != nil {
+				errorExit("%v", err)
+			}
 			cluster, _ := cmd.Flags().GetString("cluster")
 			if cluster == "" {
 				errorExit("--cluster is required")
@@ -146,9 +150,19 @@ This is a destructive operation that will:
 			}
 
 			slog.Info("Cluster destroyed.")
+			if outputIsStructured(output) {
+				result := map[string]any{"cluster": cluster, "destroyed": true}
+				if dns := clusterPublicDNSOf(&clusterInfo); dns != "" {
+					result["publicDns"] = dns
+				}
+				if err := renderDocument(cmd, result, output); err != nil {
+					errorExit("%v", err)
+				}
+			}
 		},
 	}
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
 	cmd.MarkFlagRequired("cluster")
+	addOutputFlag(cmd)
 	return cmd
 }
