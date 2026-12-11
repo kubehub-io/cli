@@ -19,6 +19,10 @@ func setupCmd(cfg *kubehubcli.Config) *cobra.Command {
 		Use:   "setup",
 		Short: "Create a cluster and join this node to it",
 		Run: func(cmd *cobra.Command, args []string) {
+			output, err := validatedOutputFormat()
+			if err != nil {
+				errorExit("%v", err)
+			}
 			cluster, _ := cmd.Flags().GetString("cluster")
 			region, _ := cmd.Flags().GetString("region")
 			nodeIP, _ := cmd.Flags().GetString("node-ip")
@@ -158,6 +162,21 @@ func setupCmd(cfg *kubehubcli.Config) *cobra.Command {
 			if err := kubehubcli.JoinClusterWithCluster(opts, &clusterInfo); err != nil {
 				errorExit("%v", err)
 			}
+
+			if outputIsStructured(output) {
+				result := map[string]any{
+					"cluster": cluster,
+					"region":  region,
+					"nodeIp":  nodeIP,
+					"setup":   true,
+				}
+				if dns := clusterPublicDNSOf(&clusterInfo); dns != "" {
+					result["publicDns"] = dns
+				}
+				if err := renderDocument(cmd, result, output); err != nil {
+					errorExit("%v", err)
+				}
+			}
 		},
 	}
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
@@ -168,5 +187,6 @@ func setupCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd.Flags().StringArray("annotation", nil, "Node annotation (key=value, can be specified multiple times)")
 	cmd.MarkFlagRequired("cluster")
 	cmd.MarkFlagRequired("region")
+	addOutputFlag(cmd)
 	return cmd
 }

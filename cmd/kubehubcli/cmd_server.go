@@ -12,11 +12,16 @@ import (
 )
 
 func serverInfoCmd(cfg *kubehubcli.Config) *cobra.Command {
-	return &cobra.Command{
-		Use:   "server-info",
-		Short: "Show server metadata, including available regions",
-		Args:  cobra.NoArgs,
+	cmd := &cobra.Command{
+		Use:          "server-info",
+		Short:        "Show server metadata, including available regions",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			output, err := validatedOutputFormat()
+			if err != nil {
+				return err
+			}
 			ctx := context.Background()
 			client, token, err := getAuthenticatedClient(ctx, cfg)
 			if err != nil {
@@ -36,12 +41,15 @@ func serverInfoCmd(cfg *kubehubcli.Config) *cobra.Command {
 			if err := json.NewDecoder(resp.Body).Decode(&metadata); err != nil {
 				return fmt.Errorf("decode server metadata: %w", err)
 			}
-			output, err := json.MarshalIndent(metadata, "", "  ")
-			if err != nil {
-				return fmt.Errorf("format server metadata: %w", err)
+			// Text mode has always printed indented JSON for server-info;
+			// keep that, and render YAML only when explicitly requested.
+			renderFormat := output
+			if renderFormat == "text" {
+				renderFormat = "json"
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), string(output))
-			return err
+			return renderDocument(cmd, metadata, renderFormat)
 		},
 	}
+	addOutputFlag(cmd)
+	return cmd
 }

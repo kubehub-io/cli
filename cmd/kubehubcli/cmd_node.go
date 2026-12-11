@@ -18,6 +18,7 @@ func nodeCmd(cfg *kubehubcli.Config) *cobra.Command {
 		Use:   "node",
 		Short: "Node operations",
 	}
+	addOutputFlag(cmd)
 	cmd.AddCommand(nodeJoinCmd(cfg))
 	cmd.AddCommand(nodeInfoCmd(cfg))
 	cmd.AddCommand(nodeReconcileCmd(cfg))
@@ -69,21 +70,25 @@ func nodeJoinCmd(cfg *kubehubcli.Config) *cobra.Command {
 
 func nodeInfoCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "info",
-		Short: "Show node information",
-		Run: func(cmd *cobra.Command, args []string) {
+		Use:          "info",
+		Short:        "Show node information",
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			output, err := validatedOutputFormat()
+			if err != nil {
+				return err
+			}
 			cluster, _ := cmd.Flags().GetString("cluster")
 			node, _ := cmd.Flags().GetString("node")
 			if cluster == "" {
-				cmd.Help()
-				os.Exit(1)
+				return fmt.Errorf("--cluster is required")
 			}
 
 			ctx := context.Background()
 
 			client, token, err := getAuthenticatedClient(ctx, cfg)
 			if err != nil {
-				errorExit("%v", err)
+				return err
 			}
 
 			authHeader := withBearerToken(token)
@@ -95,21 +100,24 @@ func nodeInfoCmd(cfg *kubehubcli.Config) *cobra.Command {
 				resp, err = client.ListNodes(ctx, cluster, authHeader)
 			}
 			if err != nil {
-				errorExit("get node: %v", err)
+				return fmt.Errorf("get node: %w", err)
 			}
 			defer resp.Body.Close()
 
 			if resp.StatusCode != http.StatusOK {
-				errorExit("%s", v202611.ParseErrorResponse(resp))
+				return fmt.Errorf("%s", v202611.ParseErrorResponse(resp))
 			}
 
 			if node != "" {
 				var nodeInfo v202611.Node
 				if err := json.NewDecoder(resp.Body).Decode(&nodeInfo); err != nil {
-					errorExit("decode response: %v", err)
+					return fmt.Errorf("decode response: %w", err)
+				}
+				if outputIsStructured(output) {
+					return renderDocument(cmd, nodeInfo, output)
 				}
 				slog.Info("=== Node Information ===")
-				if nodeInfo.Metadata != nil {
+				if nodeInfo.Metadata != nil && nodeInfo.Metadata.Name != nil {
 					slog.Info(fmt.Sprintf("Name: %s", *nodeInfo.Metadata.Name))
 				}
 				if nodeInfo.Spec != nil {
@@ -119,40 +127,45 @@ func nodeInfoCmd(cfg *kubehubcli.Config) *cobra.Command {
 					if nodeInfo.Spec.Arch != nil {
 						slog.Info(fmt.Sprintf("Arch: %s", *nodeInfo.Spec.Arch))
 					}
-					if nodeInfo.Spec.Meta != nil {
+					if nodeInfo.Spec.Meta != nil && nodeInfo.Spec.Meta.Ipv4 != nil {
 						slog.Info(fmt.Sprintf("IP: %s", *nodeInfo.Spec.Meta.Ipv4))
 					}
 				}
 			} else {
 				var nodes []v202611.Node
 				if err := json.NewDecoder(resp.Body).Decode(&nodes); err != nil {
-					errorExit("decode response: %v", err)
+					return fmt.Errorf("decode response: %w", err)
+				}
+				if outputIsStructured(output) {
+					return renderDocument(cmd, nodes, output)
 				}
 				slog.Info("=== Nodes ===")
 				for _, n := range nodes {
 					name := ""
-					os := ""
+					osVal := ""
 					arch := ""
 					if n.Metadata != nil && n.Metadata.Name != nil {
 						name = *n.Metadata.Name
 					}
 					if n.Spec != nil {
 						if n.Spec.Os != nil {
-							os = *n.Spec.Os
+							osVal = *n.Spec.Os
 						}
 						if n.Spec.Arch != nil {
 							arch = *n.Spec.Arch
 						}
 					}
-					slog.Info(fmt.Sprintf("- %s (OS: %s, Arch: %s)", name, os, arch))
+					slog.Info(fmt.Sprintf("- %s (OS: %s, Arch: %s)", name, osVal, arch))
 				}
 			}
+			return nil
 		},
 	}
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
 	cmd.Flags().String("node", "", "Node name (optional, lists all if not specified)")
 	cmd.Flags().StringArray("label", nil, "Node label filter (key=value; can be repeated)")
 	cmd.MarkFlagRequired("cluster")
+	addOutputFlag(cmd)
 	return cmd
 }
 
@@ -161,6 +174,10 @@ func nodeDeleteCmd(cfg *kubehubcli.Config) *cobra.Command {
 		Use:   "delete",
 		Short: "Delete a node from the cluster",
 		Run: func(cmd *cobra.Command, args []string) {
+			output, err := validatedOutputFormat()
+			if err != nil {
+				errorExit("%v", err)
+			}
 			cluster, _ := cmd.Flags().GetString("cluster")
 			node, _ := cmd.Flags().GetString("node")
 			if cluster == "" || node == "" {
@@ -190,6 +207,11 @@ func nodeDeleteCmd(cfg *kubehubcli.Config) *cobra.Command {
 			}
 
 			slog.Info(fmt.Sprintf("Node %q deleted from cluster %q", node, cluster))
+			if outputIsStructured(output) {
+				if err := renderDocument(cmd, map[string]any{"cluster": cluster, "node": node, "deleted": true}, output); err != nil {
+					errorExit("%v", err)
+				}
+			}
 		},
 	}
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
@@ -197,6 +219,7 @@ func nodeDeleteCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd.Flags().StringArray("label", nil, "Node label (key=value to ensure, -key to remove; can be repeated)")
 	cmd.MarkFlagRequired("cluster")
 	cmd.MarkFlagRequired("node")
+	addOutputFlag(cmd)
 	return cmd
 }
 

@@ -10,6 +10,10 @@ func resetCmd(cfg *kubehubcli.Config) *cobra.Command {
 		Use:   "reset",
 		Short: "Reset this node, removing all Kubernetes components (kubeadm reset equivalent)",
 		Run: func(cmd *cobra.Command, args []string) {
+			output, err := validatedOutputFormat()
+			if err != nil {
+				errorExit("%v", err)
+			}
 			cluster, _ := cmd.Flags().GetString("cluster")
 			if cluster == "" {
 				cmd.Help()
@@ -27,9 +31,15 @@ func resetCmd(cfg *kubehubcli.Config) *cobra.Command {
 			if err := kubehubcli.ResetNode(opts); err != nil {
 				errorExit("%v", err)
 			}
+			if outputIsStructured(output) {
+				if err := renderDocument(cmd, map[string]any{"cluster": cluster, "reset": true}, output); err != nil {
+					errorExit("%v", err)
+				}
+			}
 		},
 	}
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
 	cmd.MarkFlagRequired("cluster")
+	addOutputFlag(cmd)
 	return cmd
 }
