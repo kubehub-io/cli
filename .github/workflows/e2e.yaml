@@ -29,7 +29,7 @@ on:
         default: false
         required: true
       bootstrap_only_scenario:
-        description: 'Also run the --bootstrap-only join scenario (CRI-O endpoint) on a second VM with a pre-installed kubelet (always on for PRs)'
+        description: 'Also run the --bootstrap-only join scenario (CRI-O endpoint) on the single VM (before the normal join) with a pre-installed kubelet (always on for PRs)'
         type: boolean
         default: true
         required: true
@@ -50,7 +50,6 @@ concurrency:
 env:
   INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
   VM_NAME: vm-e2e-${{ github.run_number }}
-  VM2_NAME: vm2-e2e-${{ github.run_number }}
   KUBEHUB_CLUSTER_NAME: cluster-e2e-${{ github.run_number }}
 
 jobs:
@@ -222,6 +221,104 @@ jobs:
         env:
           INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
 
+      # Scenario: --bootstrap-only join, run first on the (single) VM
+      # before the normal join below: pre-install only a kubelet binary,
+      # bootstrap-join with a CRI-O endpoint, verify PKI/kubeconfigs/
+      # kubelet-config/static-pods were written and no software was
+      # installed, then reset + deregister so the normal join can reuse
+      # the same VM (only one VM is available).
+      - name: "Scenario bootstrap-only: pre-install kubelet only"
+        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
+        run: |
+          set -euo pipefail
+          KUBELET_VERSION="$(jq -r '.status.controlPlaneComponents.kubeApiserver.version // empty' /tmp/cluster.json)"
+          if [ -z "$KUBELET_VERSION" ]; then
+            KUBELET_VERSION="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
+          fi
+          echo "Pre-installing kubelet ${KUBELET_VERSION} (only) in ${VM_NAME}"
+          echo "VM_HOSTNAME=$(instabox exec "$VM_NAME" -- hostname)" >> "$GITHUB_ENV"
+          if instabox exec "$VM_NAME" -- bash -lc 'command -v containerd' > /dev/null 2>&1; then
+            echo "CONTAINERD_BEFORE=present" >> "$GITHUB_ENV"
+          else
+            echo "CONTAINERD_BEFORE=absent" >> "$GITHUB_ENV"
+          fi
+          instabox exec "$VM_NAME" --timeout 300 --stream \
+            --env KUBELET_VERSION="$KUBELET_VERSION" \
+            -- bash -lc 'ARCH="$(uname -m | sed "s/x86_64/amd64/; s/aarch64/arm64/")"; sudo curl -fsSL -o /usr/local/bin/kubelet "https://dl.k8s.io/release/${KUBELET_VERSION}/bin/linux/${ARCH}/kubelet"; sudo chmod +x /usr/local/bin/kubelet; kubelet --version'
+        env:
+          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+
+      - name: "Scenario bootstrap-only: node join --bootstrap-only"
+        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
+        run: |
+          instabox exec "$VM_NAME" --timeout 600 --stream \
+            --env Kubehub_TOKEN="$Kubehub_TOKEN" \
+            --env KUBEHUB_CLUSTER_NAME="$KUBEHUB_CLUSTER_NAME" \
+            -- bash -lc 'sudo kubehubcli node join --cluster "$KUBEHUB_CLUSTER_NAME" --bootstrap-only --container-runtime-endpoint unix:///var/run/crio/crio.sock --token "$Kubehub_TOKEN" --yes'
+        env:
+          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
+
+      - name: "Scenario bootstrap-only: verify files, endpoint, and no software installed"
+        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
+        run: |
+          instabox exec "$VM_NAME" --timeout 120 --stream \
+            --env CONTAINERD_BEFORE="$CONTAINERD_BEFORE" \
+            -- bash -lc '
+              set -euo pipefail
+              for f in \
+                /var/lib/kubelet/config.yaml \
+                /var/lib/kubelet/kubeconfig \
+                /var/lib/kubelet/pki/ca.crt \
+                /var/lib/kubelet/pki/kubelet.crt \
+                /etc/kubernetes/pki/ca.crt \
+                /etc/kubernetes/controller-manager.conf \
+                /etc/kubernetes/scheduler.conf \
+                /etc/kubernetes/manifests/controller-manager.yaml \
+                /etc/kubernetes/manifests/scheduler.yaml \
+                /etc/systemd/system/kubelet.service; do
+                test -f "$f" || { echo "::error::missing expected file: $f"; exit 1; }
+              done
+              grep -q "containerRuntimeEndpoint: unix:///var/run/crio/crio.sock" /var/lib/kubelet/config.yaml
+              grep -q "readOnlyPort: 0" /var/lib/kubelet/config.yaml
+              systemctl cat kubelet | grep -q "ExecStart=/usr/local/bin/kubelet"
+              if [ "$CONTAINERD_BEFORE" = "absent" ] && command -v containerd > /dev/null; then
+                echo "::error::containerd appeared: --bootstrap-only must not install software"
+                exit 1
+              fi
+              echo "bootstrap-only file/software assertions passed"
+            '
+        env:
+          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+
+      - name: "Scenario bootstrap-only: node registered via API"
+        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
+        run: |
+          set -euo pipefail
+          kubehubcli node info --cluster "$KUBEHUB_CLUSTER_NAME" -o json --token "$Kubehub_TOKEN" > /tmp/nodes-bootstrap.json
+          jq -e --arg n "$VM_HOSTNAME" 'any(.[]; .metadata.name == $n)' /tmp/nodes-bootstrap.json > /dev/null
+          echo "bootstrap-only node $VM_HOSTNAME registered"
+        env:
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
+
+      - name: "Scenario bootstrap-only: reset bootstrap node"
+        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
+        run: |
+          instabox exec "$VM_NAME" --timeout 300 --stream \
+            --env Kubehub_TOKEN="$Kubehub_TOKEN" \
+            --env KUBEHUB_CLUSTER_NAME="$KUBEHUB_CLUSTER_NAME" \
+            -- bash -lc 'kubehubcli reset --cluster "$KUBEHUB_CLUSTER_NAME" --token "$Kubehub_TOKEN" --yes || true'
+        env:
+          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
+
+      - name: "Scenario bootstrap-only: delete bootstrap node registration"
+        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
+        run: |
+          kubehubcli node delete --cluster "$KUBEHUB_CLUSTER_NAME" --node "$VM_HOSTNAME" --token "$Kubehub_TOKEN" --yes
+        env:
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
+
       # --yes skips kubehubcli's interactive confirmation prompt (no TTY in CI).
       # --timeout 600 is the instabox exec maximum; joining installs node software.
       - name: Join VM to Kubehub cluster
@@ -271,106 +368,6 @@ jobs:
         run: instabox ls
         env:
           INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
-
-      # Scenario (opt-in): --bootstrap-only join on a second VM that has
-      # only a pre-installed kubelet (no container runtime managed by
-      # kubehubcli). Verifies PKI/kubeconfigs/kubelet-config/static-pods
-      # are written, the CRI-O endpoint override lands in the kubelet
-      # config, and no software was installed by kubehubcli.
-      - name: "Scenario bootstrap-only: create second VM"
-        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
-        run: instabox create --name "$VM2_NAME" --vcpus 4 --mem-mib 8192
-        env:
-          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
-
-      - name: "Scenario bootstrap-only: install kubehubcli in second VM"
-        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
-        run: |
-          set -euo pipefail
-          VM_ARCH_RAW="$(instabox exec "$VM2_NAME" -- uname -m)"
-          case "$VM_ARCH_RAW" in
-            x86_64) VM_ARCH=amd64 ;;
-            aarch64|arm64) VM_ARCH=arm64 ;;
-            *) echo "::error::unsupported VM arch: $VM_ARCH_RAW"; exit 1 ;;
-          esac
-          instabox push "$VM2_NAME" "/tmp/kubehubcli_linux_${VM_ARCH}"
-          instabox exec "$VM2_NAME" --timeout 120 --stream -- bash -lc "sudo install -m 0755 \"\$HOME/kubehubcli_linux_${VM_ARCH}\" /usr/bin/kubehubcli && kubehubcli --version"
-        env:
-          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
-
-      - name: "Scenario bootstrap-only: pre-install kubelet only"
-        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
-        run: |
-          set -euo pipefail
-          KUBELET_VERSION="$(jq -r '.status.controlPlaneComponents.kubeApiserver.version // empty' /tmp/cluster.json)"
-          if [ -z "$KUBELET_VERSION" ]; then
-            KUBELET_VERSION="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
-          fi
-          echo "Pre-installing kubelet ${KUBELET_VERSION} (only) in ${VM2_NAME}"
-          echo "VM2_HOSTNAME=$(instabox exec "$VM2_NAME" -- hostname)" >> "$GITHUB_ENV"
-          if instabox exec "$VM2_NAME" -- bash -lc 'command -v containerd' > /dev/null 2>&1; then
-            echo "CONTAINERD_BEFORE=present" >> "$GITHUB_ENV"
-          else
-            echo "CONTAINERD_BEFORE=absent" >> "$GITHUB_ENV"
-          fi
-          instabox exec "$VM2_NAME" --timeout 300 --stream \
-            --env KUBELET_VERSION="$KUBELET_VERSION" \
-            -- bash -lc 'ARCH="$(uname -m | sed "s/x86_64/amd64/; s/aarch64/arm64/")"; sudo curl -fsSL -o /usr/local/bin/kubelet "https://dl.k8s.io/release/${KUBELET_VERSION}/bin/linux/${ARCH}/kubelet"; sudo chmod +x /usr/local/bin/kubelet; kubelet --version'
-        env:
-          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
-
-      - name: "Scenario bootstrap-only: node join --bootstrap-only"
-        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
-        run: |
-          instabox exec "$VM2_NAME" --timeout 600 --stream \
-            --env Kubehub_TOKEN="$Kubehub_TOKEN" \
-            --env KUBEHUB_CLUSTER_NAME="$KUBEHUB_CLUSTER_NAME" \
-            -- bash -lc 'sudo kubehubcli node join --cluster "$KUBEHUB_CLUSTER_NAME" --bootstrap-only --container-runtime-endpoint unix:///var/run/crio/crio.sock --token "$Kubehub_TOKEN" --yes'
-        env:
-          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
-          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
-
-      - name: "Scenario bootstrap-only: verify files, endpoint, and no software installed"
-        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
-        run: |
-          instabox exec "$VM2_NAME" --timeout 120 --stream \
-            --env CONTAINERD_BEFORE="$CONTAINERD_BEFORE" \
-            -- bash -lc '
-              set -euo pipefail
-              for f in \
-                /var/lib/kubelet/config.yaml \
-                /var/lib/kubelet/kubeconfig \
-                /var/lib/kubelet/pki/ca.crt \
-                /var/lib/kubelet/pki/kubelet.crt \
-                /etc/kubernetes/pki/ca.crt \
-                /etc/kubernetes/controller-manager.conf \
-                /etc/kubernetes/scheduler.conf \
-                /etc/kubernetes/manifests/controller-manager.yaml \
-                /etc/kubernetes/manifests/scheduler.yaml \
-                /etc/systemd/system/kubelet.service; do
-                test -f "$f" || { echo "::error::missing expected file: $f"; exit 1; }
-              done
-              grep -q "containerRuntimeEndpoint: unix:///var/run/crio/crio.sock" /var/lib/kubelet/config.yaml
-              grep -q "readOnlyPort: 0" /var/lib/kubelet/config.yaml
-              systemctl cat kubelet | grep -q "ExecStart=/usr/local/bin/kubelet"
-              if [ "$CONTAINERD_BEFORE" = "absent" ] && command -v containerd > /dev/null; then
-                echo "::error::containerd appeared: --bootstrap-only must not install software"
-                exit 1
-              fi
-              echo "bootstrap-only file/software assertions passed"
-            '
-        env:
-          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
-
-      - name: "Scenario bootstrap-only: node registered via API"
-        if: (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario)
-        run: |
-          set -euo pipefail
-          kubehubcli node info --cluster "$KUBEHUB_CLUSTER_NAME" -o json --token "$Kubehub_TOKEN" > /tmp/nodes-bootstrap.json
-          jq -e --arg n "$VM2_HOSTNAME" 'any(.[]; .metadata.name == $n)' /tmp/nodes-bootstrap.json > /dev/null
-          echo "bootstrap-only node $VM2_HOSTNAME registered"
-        env:
-          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
 
       - name: Sleep for 5 minutes
         run: |
@@ -497,29 +494,6 @@ jobs:
             echo "- Cleanup skipped (env kept): ${{ inputs.skip_cleanup }}"
             echo "- Scenarios passed: cluster create/info formats, reconcile idempotency, node join/info APIs, inspect, node reconcile, webserver rollout"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # VM2 (bootstrap-only scenario) must be deregistered before the
-      # cluster destroy below: destroy refuses to run while other nodes
-      # exist. Reset inside VM2 (best-effort), delete the node
-      # registration via the API from the runner, then delete VM2.
-      - name: "Scenario bootstrap-only: remove second node"
-        id: bootstrap-remove-node
-        if: ${{ (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario) && !inputs.skip_cleanup && always() }}
-        run: |
-          instabox exec "$VM2_NAME" --timeout 300 --stream \
-            --env Kubehub_TOKEN="$Kubehub_TOKEN" \
-            --env KUBEHUB_CLUSTER_NAME="$KUBEHUB_CLUSTER_NAME" \
-            -- bash -lc 'kubehubcli reset --cluster "$KUBEHUB_CLUSTER_NAME" --token "$Kubehub_TOKEN" --yes || true'
-          kubehubcli node delete --cluster "$KUBEHUB_CLUSTER_NAME" --node "$VM2_HOSTNAME" --token "$Kubehub_TOKEN" --yes || true
-        env:
-          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
-          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
-
-      - name: "Scenario bootstrap-only: delete second VM"
-        if: ${{ (github.event_name == 'pull_request' || inputs.bootstrap_only_scenario) && !inputs.skip_cleanup && always() }}
-        run: instabox rm "$VM2_NAME" --yes
-        env:
-          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
 
       # kubehubcli has no `cluster delete` command; `destroy` is the teardown
       # path. It must run on the joined node itself (it resets the node,
