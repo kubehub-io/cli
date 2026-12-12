@@ -3,6 +3,7 @@ package kubehubcli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,10 +12,21 @@ import (
 	v202611 "github.com/kubehub-io/kubehubcli/pkg/clientlib/v202611"
 )
 
+// ErrRebootRequested aborts the join when the user chooses to reboot the node
+// to clear possible leftover state from a previous reset.
+var ErrRebootRequested = errors.New("reboot requested")
+
+var rebootSystem = func() error {
+	return RunCmd("systemctl", "reboot")
+}
+
+const rebootAfterResetOption = "Reboot now and retry after reboot (clears possible leftover state from a previous reset; this node will reboot now — press Ctrl-C to exit without rebooting)"
+
 type PreflightResult struct {
 	StaticIPConfigured bool
 	MACFixed           bool
 	ClusterUpdated     bool
+	RebootRequested    bool
 	NetworkPlan        []JoinPlanItem
 	applyNetwork       []func() error
 }
@@ -53,6 +65,9 @@ func RunPreflightChecks(ctx context.Context, client *v202611.Client, authHeader 
 
 	if clusterInfo != nil {
 		if err := checkCIDRConflict(ctx, client, authHeader, opts, clusterInfo, info, result); err != nil {
+			if errors.Is(err, ErrRebootRequested) {
+				return result, err
+			}
 			slog.Warn(fmt.Sprintf("  warning: CIDR conflict check: %v", err))
 		}
 	}
@@ -213,48 +228,74 @@ func checkCIDRConflict(ctx context.Context, client *v202611.Client, authHeader v
 		}
 	}
 
-	if len(nodes) == 0 {
-		newPodCIDR, newSvcCIDR, newDNSIP := PickNonConflictingCIDRs(allCIDRs)
-		if newPodCIDR != "" {
-			options := []string{
-				fmt.Sprintf("Update cluster to PodCIDR=%s, ServiceCIDR=%s", newPodCIDR, newSvcCIDR),
-				"Skip (continue with current CIDRs - may cause issues)",
-			}
-			choice := promptSelect("Choose how to resolve the conflict:", options)
-			if choice == 0 {
-				updateReq := v202611.ClusterRequest{
-					Spec: &v202611.ClusterSpec{
-						Network: &v202611.Network{
-							PodCIDR:          &newPodCIDR,
-							ServiceCIDR:      &newSvcCIDR,
-							KubeDNSServiceIP: &newDNSIP,
-						},
-					},
-				}
-				updateResp, updateErr := client.UpdateCluster(ctx, opts.ClusterName, updateReq, authHeader)
-				if updateErr != nil {
-					return fmt.Errorf("update cluster network: %w", updateErr)
-				}
-				if updateResp.StatusCode != 200 && updateResp.StatusCode != 204 {
-					errMsg := v202611.ParseErrorResponse(updateResp)
-					updateResp.Body.Close()
-					return fmt.Errorf("update cluster network: %s", errMsg)
-				}
-				updateResp.Body.Close()
-				slog.Info(fmt.Sprintf("      Cluster updated: PodCIDR=%s, ServiceCIDR=%s", newPodCIDR, newSvcCIDR))
-				result.ClusterUpdated = true
-				return nil
-			}
-			slog.Info("      Skipped cluster update.")
-			return nil
+	canUpdateCluster := opts != nil && len(nodes) == 0
+	var newPodCIDR, newSvcCIDR, newDNSIP string
+	if canUpdateCluster {
+		newPodCIDR, newSvcCIDR, newDNSIP = PickNonConflictingCIDRs(allCIDRs)
+		if newPodCIDR == "" {
+			slog.Info("      No non-conflicting CIDRs available in fallback pool.")
 		}
-		slog.Info("      No non-conflicting CIDRs available in fallback pool.")
 	} else {
 		slog.Info("      Cluster already has nodes; automatic CIDR update not possible.")
 	}
 
+	options := cidrConflictOptions(canUpdateCluster, newPodCIDR, newSvcCIDR)
+	choice := promptSelect("Choose how to resolve the conflict:", options)
+
+	if canUpdateCluster && newPodCIDR != "" && choice == 0 {
+		updateReq := v202611.ClusterRequest{
+			Spec: &v202611.ClusterSpec{
+				Network: &v202611.Network{
+					PodCIDR:          &newPodCIDR,
+					ServiceCIDR:      &newSvcCIDR,
+					KubeDNSServiceIP: &newDNSIP,
+				},
+			},
+		}
+		updateResp, updateErr := client.UpdateCluster(ctx, opts.ClusterName, updateReq, authHeader)
+		if updateErr != nil {
+			return fmt.Errorf("update cluster network: %w", updateErr)
+		}
+		if updateResp.StatusCode != 200 && updateResp.StatusCode != 204 {
+			errMsg := v202611.ParseErrorResponse(updateResp)
+			updateResp.Body.Close()
+			return fmt.Errorf("update cluster network: %s", errMsg)
+		}
+		updateResp.Body.Close()
+		slog.Info(fmt.Sprintf("      Cluster updated: PodCIDR=%s, ServiceCIDR=%s", newPodCIDR, newSvcCIDR))
+		result.ClusterUpdated = true
+		return nil
+	}
+
+	if choice == len(options)-1 {
+		return requestRebootForResetLeftover(result)
+	}
+
+	slog.Info("      Skipped cluster update.")
 	slog.Warn("      WARNING: Network conflict may cause connectivity issues for pods and services.")
 	return nil
+}
+
+func cidrConflictOptions(canUpdateCluster bool, newPodCIDR, newSvcCIDR string) []string {
+	options := []string{}
+	if canUpdateCluster && newPodCIDR != "" {
+		options = append(options, fmt.Sprintf("Update cluster to PodCIDR=%s, ServiceCIDR=%s", newPodCIDR, newSvcCIDR))
+	}
+	options = append(options,
+		"Skip (continue with current CIDRs - may cause issues)",
+		rebootAfterResetOption,
+	)
+	return options
+}
+
+func requestRebootForResetLeftover(result *PreflightResult) error {
+	result.RebootRequested = true
+	slog.Warn("Rebooting this node now to clear possible leftover state from a previous reset.")
+	slog.Warn("Re-run the join command after the node comes back up. Press Ctrl-C now to exit without rebooting.")
+	if err := rebootSystem(); err != nil {
+		return fmt.Errorf("%w: reboot this node now and retry the join after reboot: %v", ErrRebootRequested, err)
+	}
+	return fmt.Errorf("%w: reboot this node now and retry the join after reboot", ErrRebootRequested)
 }
 
 func describeCIDRConflicts(hostNets []hostNetwork, podCIDR, svcCIDR string) []string {

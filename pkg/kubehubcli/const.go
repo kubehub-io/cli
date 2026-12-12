@@ -17,6 +17,12 @@ const (
 	KubeletPKIPath           = "/var/lib/kubelet/pki"
 	ContainerdConfigPath     = "/etc/containerd/config.toml"
 
+	// DefaultContainerRuntimeEndpoint is the CRI socket kubehubcli manages
+	// by default (containerd). Hosts with a different runtime (e.g. CRI-O
+	// at unix:///var/run/crio/crio.sock) override it via
+	// JoinOptions.ContainerRuntimeEndpoint.
+	DefaultContainerRuntimeEndpoint = "unix:///run/containerd/containerd.sock"
+
 	ContainerdConfigBackupPath = ContainerdConfigPath + ".kubehubcli.bak"
 
 	// GvisorReleaseURLBase is the gVisor release bucket. The path suffix is the

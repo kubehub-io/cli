@@ -87,6 +87,21 @@ func TestNewReconcilePlanShowsCrictlUpgrade(t *testing.T) {
 	require.Contains(t, output.String(), "Update crictl from v1.33.0 to "+CrictlVersion)
 }
 
+func TestNewJoinPlanBootstrapOnlySkipsSoftware(t *testing.T) {
+	info := &HostInfo{Kubelet: &KubeletInfo{Version: "Kubernetes v1.37.3"}}
+	plan := newJoinPlan(info, &JoinOptions{BootstrapOnly: true}, nil, false)
+
+	var output strings.Builder
+	require.NoError(t, plan.writeTo(&output))
+	text := output.String()
+
+	require.Contains(t, text, "Restart pre-installed kubelet")
+	require.Contains(t, text, "Create control-plane static pods")
+	require.NotContains(t, text, "SOFTWARE INSTALL")
+	require.NotContains(t, text, "Apply Kubernetes kernel settings")
+	require.NotContains(t, text, "containerd")
+}
+
 func TestNewReconcilePlanShowsKubeletUpgrade(t *testing.T) {
 	info := &HostInfo{
 		Runc:    &BinaryInfo{Version: "runc version " + RuncVersion},

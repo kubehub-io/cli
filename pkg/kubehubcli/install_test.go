@@ -2,6 +2,8 @@ package kubehubcli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/gogrlx/snack"
@@ -153,4 +155,59 @@ func TestReloadSysctlBusyBoxNoFiles(t *testing.T) {
 	}
 
 	require.NoError(t, reloadSysctl())
+}
+
+func TestNormalizeContainerRuntimeEndpoint(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "empty defaults to containerd", in: "", want: DefaultContainerRuntimeEndpoint},
+		{name: "blank defaults to containerd", in: "   ", want: DefaultContainerRuntimeEndpoint},
+		{name: "full crio endpoint kept", in: "unix:///var/run/crio/crio.sock", want: "unix:///var/run/crio/crio.sock"},
+		{name: "bare socket path treated as unix", in: "/var/run/crio/crio.sock", want: "unix:///var/run/crio/crio.sock"},
+		{name: "tcp endpoint kept", in: "tcp://127.0.0.1:2381", want: "tcp://127.0.0.1:2381"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, normalizeContainerRuntimeEndpoint(tt.in))
+		})
+	}
+}
+
+func TestRequireKubeletInstalled(t *testing.T) {
+	require.Error(t, requireKubeletInstalled(nil))
+	require.Error(t, requireKubeletInstalled(&HostInfo{}))
+	require.NoError(t, requireKubeletInstalled(&HostInfo{Kubelet: &KubeletInfo{Version: "Kubernetes v1.37.3"}}))
+}
+
+func TestExistingContainerRuntimeEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("kind: KubeletConfiguration\ncontainerRuntimeEndpoint: unix:///var/run/crio/crio.sock\n"), 0644))
+	require.Equal(t, "unix:///var/run/crio/crio.sock", existingContainerRuntimeEndpoint(path))
+	require.Equal(t, "", existingContainerRuntimeEndpoint(filepath.Join(dir, "missing.yaml")))
+}
+
+func TestKubeletConfigTemplateWithCRIEndpointOverride(t *testing.T) {
+	for _, endpoint := range []string{"unix:///var/run/crio/crio.sock", "/var/run/crio/crio.sock"} {
+		rendered, err := renderTemplateFromEmbed(NodeConfigs, "configassets/kubelet-config.yaml",
+			kubeletConfigTemplateData("10.20.0.10", nil, endpoint))
+		require.NoError(t, err)
+		require.Contains(t, string(rendered), "containerRuntimeEndpoint: unix:///var/run/crio/crio.sock")
+		require.Contains(t, string(rendered), "readOnlyPort: 0")
+		require.Contains(t, string(rendered), "cgroupDriver: systemd")
+		require.NotContains(t, string(rendered), "containerd.sock")
+	}
+}
+
+func TestCrictlConfigTemplateWithCRIEndpointOverride(t *testing.T) {
+	rendered, err := renderTemplateFromEmbed(NodeConfigs, "configassets/crictl.yaml", map[string]any{
+		"Endpoint": resolveCrictlEndpoint("unix:///var/run/crio/crio.sock"),
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(rendered), "runtime-endpoint: unix:///var/run/crio/crio.sock")
+	require.Contains(t, string(rendered), "image-endpoint: unix:///var/run/crio/crio.sock")
 }
