@@ -1,0 +1,121 @@
+name: e2e (example cluster pipeline)
+
+# Pre-merge end-to-end test: dispatch kubehub-io/example's pipeline.yaml
+# with kubehubcli_ref set to this PR's head SHA. That workflow builds
+# kubehubcli from source at that ref and runs it against a real KubeHub
+# cluster + Instabox VM (cluster create/info, node join, node APIs,
+# reconcile, bootstrap-only scenario, sample workload rollout).
+#
+# Required secret: EXAMPLE_WORKFLOW_TOKEN
+#   A GitHub token (classic PAT, or fine-grained PAT) with permission to
+#   dispatch workflows and read runs on kubehub-io/example (Actions:
+#   read/write on that repository). Add it as a repository secret in
+#   kubehub-io/cli to enable this gate; without it the job skips with a
+#   warning so PRs are not blocked before the secret is configured.
+#
+# The example workflow checks out kubehub-io/cli at the given ref with
+# its own GITHUB_TOKEN, which works while this repository is public.
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+  workflow_dispatch:
+    inputs:
+      kubehubcli_ref:
+        description: 'kubehubcli ref in kubehub-io/cli to test (default: this ref HEAD)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-example-${{ github.event.pull_request.number || inputs.kubehubcli_ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cluster-e2e:
+    # Fork PRs have no access to repository secrets; skip them.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ secrets.EXAMPLE_WORKFLOW_TOKEN }}
+      TARGET_REPO: kubehub-io/example
+      TARGET_WORKFLOW: pipeline.yaml
+    steps:
+      - name: Check dispatch token
+        id: token
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::EXAMPLE_WORKFLOW_TOKEN secret is not set; skipping example-cluster e2e. Add a token with Actions access to kubehub-io/example as the EXAMPLE_WORKFLOW_TOKEN repository secret to enable this gate."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Dispatch example pipeline with PR-built kubehubcli
+        if: steps.token.outputs.enabled == 'true'
+        id: dispatch
+        run: |
+          set -euo pipefail
+          REF="${{ github.event.pull_request.head.sha || inputs.kubehubcli_ref || github.sha }}"
+          PR_NUMBER="${{ github.event.pull_request.number || '' }}"
+          date +%s > /tmp/dispatch_epoch
+          echo "dispatch_epoch=$(cat /tmp/dispatch_epoch)" >> "$GITHUB_OUTPUT"
+          # Automation always cleans up: skip_cleanup=false makes the
+          # example pipeline delete the cluster and VMs unconditionally
+          # (always()), even when a scenario fails. Only a human running
+          # the pipeline manually may set skip_cleanup=true to keep the
+          # environment for testing/debugging.
+          gh workflow run "$TARGET_WORKFLOW" --repo "$TARGET_REPO" --ref main \
+            -f kubehubcli_ref="$REF" \
+            -f kubehubcli_pr="$PR_NUMBER" \
+            -f bootstrap_only_scenario=true \
+            -f skip_cleanup=false
+          echo "Dispatched $TARGET_WORKFLOW on $TARGET_REPO at kubehubcli ref ${REF} (PR ${PR_NUMBER:-n/a})"
+
+      # gh run watch does not support fine-grained PATs, so poll the run
+      # status instead. The dispatched run is the first pipeline.yaml run
+      # created after the dispatch timestamp (allow 30s clock skew).
+      - name: Wait for example pipeline run
+        if: steps.token.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          RUN_ID=""
+          for _ in $(seq 1 60); do
+            RUN_ID="$(gh run list --repo "$TARGET_REPO" --workflow "$TARGET_WORKFLOW" --limit 20 \
+              --json databaseId,createdAt \
+              --jq --argjson epoch "${{ steps.dispatch.outputs.dispatch_epoch }}" \
+                '[.[] | select((.createdAt | fromdateiso8601) >= ($epoch - 30))] | first | .databaseId // empty')"
+            [ -n "$RUN_ID" ] && break
+            sleep 10
+          done
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::could not find the dispatched $TARGET_WORKFLOW run on $TARGET_REPO"
+            exit 1
+          fi
+          echo "Watching https://github.com/${TARGET_REPO}/actions/runs/${RUN_ID}"
+          while true; do
+            STATE="$(gh run view "$RUN_ID" --repo "$TARGET_REPO" --json status,conclusion \
+              --jq '.status + "/" + (.conclusion // "")')"
+            echo "example run ${RUN_ID}: ${STATE}"
+            case "$STATE" in
+              completed/success)
+                echo "example pipeline passed"
+                break
+                ;;
+              completed/*)
+                echo "::error::example pipeline run ${RUN_ID} finished with ${STATE}"
+                gh run view "$RUN_ID" --repo "$TARGET_REPO" --log-failed | tail -200 || true
+                exit 1
+                ;;
+            esac
+            sleep 30
+          done
