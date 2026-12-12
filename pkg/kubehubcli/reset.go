@@ -28,6 +28,7 @@ func ResetNode(opts *ResetOptions) error {
 	slog.Warn("  - The kubelet, kubectl, crictl binaries and their configuration")
 	slog.Warn("  - Sysctl kernel parameter tweaks")
 	slog.Warn("  - The containerd service will be disabled")
+	slog.Warn("  - A reboot is required afterwards to clear leftover network/container state")
 	slog.Warn("")
 	slog.Warn("IMPORTANT: Any application workloads (pods) running on this node")
 	slog.Warn("will be TERMINATED. Please back up any critical data first.")
@@ -166,5 +167,7 @@ func ResetNode(opts *ResetOptions) error {
 	}
 
 	slog.Info("Node reset complete.")
+	slog.Warn("Reboot required: reboot this node before rejoining a cluster.")
+	slog.Warn("If you see CIDR conflicts on rejoin, reboot first to clear leftover state from this reset, then retry the join.")
 	return nil
 }

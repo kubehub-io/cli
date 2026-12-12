@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -134,6 +135,22 @@ type JoinOptions struct {
 	InstallGvisor bool
 	Labels        map[string]string
 	Annotations   map[string]string
+
+	// BootstrapOnly skips all software installation and host setup
+	// (sysctl, containerd/runc/gVisor/crictl/iscsi, kubelet/kubectl
+	// install, CNI dirs): it writes only PKI files, kubelet/
+	// controller-manager/scheduler kubeconfigs, the kubelet config,
+	// static pod manifests, then (re)starts kubelet. It requires a
+	// pre-installed kubelet and disables gVisor installation/labels.
+	BootstrapOnly bool
+
+	// ContainerRuntimeEndpoint overrides the CRI endpoint written to the
+	// kubelet config (and crictl config), e.g.
+	// "unix:///var/run/crio/crio.sock" for CRI-O. A bare socket path is
+	// treated as a unix socket. Empty means the containerd default, or
+	// the endpoint already present in an existing kubelet config when
+	// refreshing node configuration.
+	ContainerRuntimeEndpoint string
 }
 
 // MergeNodeLabels applies label changes to an existing label set. A label
@@ -244,17 +261,29 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 		return fmt.Errorf("host already joined to a cluster. Clean up first")
 	}
 
-	ctx := context.Background()
-
-	preflight, err := RunPreflightChecks(ctx, client, authHeader, opts, clusterInfo, info)
-	if err != nil {
-		slog.Warn(fmt.Sprintf("warning: preflight checks: %v", err))
-	} else {
-		_ = preflight
+	if opts.BootstrapOnly {
+		opts.InstallGvisor = false
+		if err := requireKubeletInstalled(info); err != nil {
+			return err
+		}
+		slog.Info("Bootstrap-only mode: kubelet is pre-installed; skipping network setup and all software installation")
 	}
 
-	if err := checkExistingNodesNetwork(ctx, client, authHeader, opts, info); err != nil {
-		return fmt.Errorf("join check: %w", err)
+	ctx := context.Background()
+
+	var preflight *PreflightResult
+	if !opts.BootstrapOnly {
+		preflight, err = RunPreflightChecks(ctx, client, authHeader, opts, clusterInfo, info)
+		if err != nil {
+			if errors.Is(err, ErrRebootRequested) {
+				return err
+			}
+			slog.Warn(fmt.Sprintf("warning: preflight checks: %v", err))
+		}
+
+		if err := checkExistingNodesNetwork(ctx, client, authHeader, opts, info); err != nil {
+			return fmt.Errorf("join check: %w", err)
+		}
 	}
 
 	nodeIP := opts.NodeIP
@@ -400,17 +429,19 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 		return fmt.Errorf("store certs: %w", err)
 	}
 
-	if laptop {
+	if laptop && !opts.BootstrapOnly {
 		if err := configureLogind(); err != nil {
 			return fmt.Errorf("configure logind: %w", err)
 		}
 	}
 
-	if err := applySysctl(); err != nil {
-		return fmt.Errorf("apply sysctl: %w", err)
+	if !opts.BootstrapOnly {
+		if err := applySysctl(); err != nil {
+			return fmt.Errorf("apply sysctl: %w", err)
+		}
 	}
 
-	if _, err := generateKubeletConfig(hostname, ptrStr(bootstrapSecret.ClusterDNS), kubeDNSDefaultIP, bootstrapSecret.ComponentConfig); err != nil {
+	if _, err := generateKubeletConfig(hostname, ptrStr(bootstrapSecret.ClusterDNS), kubeDNSDefaultIP, bootstrapSecret.ComponentConfig, opts.ContainerRuntimeEndpoint); err != nil {
 		return fmt.Errorf("generate kubelet config: %w", err)
 	}
 
@@ -424,6 +455,15 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 
 	if err := createStaticPods(podCIDR, serviceCIDR, controllerImage, schedulerImage, bootstrapSecret.ComponentConfig); err != nil {
 		return fmt.Errorf("create static pods: %w", err)
+	}
+
+	if opts.BootstrapOnly {
+		if err := restartKubeletForBootstrap(MergeNodeLabels(nil, opts.Labels, false)); err != nil {
+			return fmt.Errorf("restart kubelet: %w", err)
+		}
+		slog.Info("Bootstrap-only join complete: PKI, kubeconfigs, kubelet config, and static pods written; kubelet restarted. Check status with: systemctl status kubelet")
+		slog.Info("=== Join Complete ===")
+		return nil
 	}
 
 	if err := EnsureRunc(info); err != nil {
@@ -452,7 +492,7 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 		return fmt.Errorf("install iscsiadm: %w", err)
 	}
 
-	if err := installCrictl(); err != nil {
+	if err := installCrictl(opts.ContainerRuntimeEndpoint); err != nil {
 		return fmt.Errorf("install crictl: %w", err)
 	}
 
@@ -618,24 +658,107 @@ func applySysctl() error {
 	return nil
 }
 
-func generateKubeletConfig(hostname, clusterFQDN, kubeDNSIP string, componentConfig *v202611.ComponentConfigCollection) (bool, error) {
+// normalizeContainerRuntimeEndpoint returns a full CRI endpoint: explicit
+// endpoints are kept as-is, a bare socket path is treated as a unix socket,
+// and empty means the managed default (containerd).
+func normalizeContainerRuntimeEndpoint(endpoint string) string {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return DefaultContainerRuntimeEndpoint
+	}
+	if strings.Contains(endpoint, "://") {
+		return endpoint
+	}
+	return "unix://" + endpoint
+}
+
+// resolveContainerRuntimeEndpoint picks the effective endpoint: an explicit
+// override wins; otherwise an endpoint already recorded in the existing
+// kubelet config is preserved (so refreshes don't clobber a CRI-O socket
+// back to containerd); otherwise the default.
+func resolveContainerRuntimeEndpoint(endpoint string) string {
+	if strings.TrimSpace(endpoint) != "" {
+		return normalizeContainerRuntimeEndpoint(endpoint)
+	}
+	if existing := existingContainerRuntimeEndpoint(KubeletConfigPath); existing != "" {
+		return normalizeContainerRuntimeEndpoint(existing)
+	}
+	return DefaultContainerRuntimeEndpoint
+}
+
+// resolveCrictlEndpoint mirrors resolveContainerRuntimeEndpoint for
+// /etc/crictl.yaml: explicit override wins, otherwise preserve the
+// endpoint in an existing crictl config, otherwise the default.
+func resolveCrictlEndpoint(endpoint string) string {
+	if strings.TrimSpace(endpoint) != "" {
+		return normalizeContainerRuntimeEndpoint(endpoint)
+	}
+	if existing := existingCrictlRuntimeEndpoint("/etc/crictl.yaml"); existing != "" {
+		return normalizeContainerRuntimeEndpoint(existing)
+	}
+	if existing := existingContainerRuntimeEndpoint(KubeletConfigPath); existing != "" {
+		return normalizeContainerRuntimeEndpoint(existing)
+	}
+	return DefaultContainerRuntimeEndpoint
+}
+
+func existingCrictlRuntimeEndpoint(configPath string) string {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "runtime-endpoint:") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "runtime-endpoint:"))
+		}
+	}
+	return ""
+}
+
+func existingContainerRuntimeEndpoint(configPath string) string {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "containerRuntimeEndpoint:") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "containerRuntimeEndpoint:"))
+		}
+	}
+	return ""
+}
+
+// requireKubeletInstalled fails bootstrap-only joins on hosts without a
+// pre-installed kubelet binary.
+func requireKubeletInstalled(info *HostInfo) error {
+	if info == nil || info.Kubelet == nil {
+		return fmt.Errorf("kubelet is not installed: --bootstrap-only requires a pre-installed kubelet binary")
+	}
+	return nil
+}
+
+func kubeletConfigTemplateData(kubeDNSIP string, componentConfig *v202611.ComponentConfigCollection, endpoint string) map[string]any {
+	return map[string]any{
+		"KubeDNSIP":                kubeDNSIP,
+		"ClusterDomain":            ClusterDomain,
+		"StaticPodPath":            StaticPodPath,
+		"ContainerRuntimeEndpoint": resolveContainerRuntimeEndpoint(endpoint),
+		"CAFile":                   filepath.Join(KubeletPKIPath, "ca.crt"),
+		"KubeletCertFile":          filepath.Join(KubeletPKIPath, "kubelet.crt"),
+		"KubeletKeyFile":           filepath.Join(KubeletPKIPath, "kubelet.key"),
+		"ResolvConfFile":           DetectResolvConfFile(),
+		"FeatureGates":             componentFeatureGates(componentConfig, "kubelet"),
+	}
+}
+
+func generateKubeletConfig(hostname, clusterFQDN, kubeDNSIP string, componentConfig *v202611.ComponentConfigCollection, endpoint string) (bool, error) {
 	slog.Info("--- Generating kubelet config ---")
 
 	if err := RunCmd("mkdir", "-p", KubeletPKIPath); err != nil {
 		return false, err
 	}
 
-	data := map[string]any{
-		"KubeDNSIP":        kubeDNSIP,
-		"ClusterDomain":    ClusterDomain,
-		"StaticPodPath":    StaticPodPath,
-		"ContainerdSocket": "/run/containerd/containerd.sock",
-		"CAFile":           filepath.Join(KubeletPKIPath, "ca.crt"),
-		"KubeletCertFile":  filepath.Join(KubeletPKIPath, "kubelet.crt"),
-		"KubeletKeyFile":   filepath.Join(KubeletPKIPath, "kubelet.key"),
-		"ResolvConfFile":   DetectResolvConfFile(),
-		"FeatureGates":     componentFeatureGates(componentConfig, "kubelet"),
-	}
+	data := kubeletConfigTemplateData(kubeDNSIP, componentConfig, endpoint)
 
 	rendered, err := renderTemplateFromEmbed(NodeConfigs, "configassets/kubelet-config.yaml", data)
 	if err != nil {
@@ -796,7 +919,7 @@ func RefreshNodeConfiguration(ctx context.Context, client *v202611.Client, authH
 	controllerImage := fmt.Sprintf("registry.k8s.io/kube-controller-manager:%s", componentVersion)
 	schedulerImage := fmt.Sprintf("registry.k8s.io/kube-scheduler:%s", componentVersion)
 
-	kubeletChanged, err := generateKubeletConfig(nodeName, ptrStr(bootstrapSecret.ClusterDNS), kubeDNSIP, bootstrapSecret.ComponentConfig)
+	kubeletChanged, err := generateKubeletConfig(nodeName, ptrStr(bootstrapSecret.ClusterDNS), kubeDNSIP, bootstrapSecret.ComponentConfig, "")
 	if err != nil {
 		return fmt.Errorf("refresh kubelet config: %w", err)
 	}
@@ -859,7 +982,7 @@ func RefreshCrictl(info *HostInfo) error {
 	}
 
 	slog.Info(fmt.Sprintf("Refreshing crictl to %s", CrictlVersion))
-	if err := installCrictl(); err != nil {
+	if err := installCrictl(""); err != nil {
 		return fmt.Errorf("install crictl %s: %w", CrictlVersion, err)
 	}
 	return nil
@@ -904,7 +1027,11 @@ func ensureKubeletVersion(targetVersion string) (bool, error) {
 }
 
 func writeKubeletService(labels map[string]string) (bool, error) {
-	execStart := kubeletExecStart(labels)
+	return writeKubeletServiceForBinary(labels, "/usr/local/bin/kubelet")
+}
+
+func writeKubeletServiceForBinary(labels map[string]string, binary string) (bool, error) {
+	execStart := kubeletExecStartForBinary(labels, binary)
 	rendered, err := renderTemplateFromEmbed(NodeConfigs, "configassets/kubelet.service", map[string]string{
 		"ExecStart": execStart,
 	})
@@ -926,8 +1053,12 @@ func writeKubeletService(labels map[string]string) (bool, error) {
 }
 
 func kubeletExecStart(labels map[string]string) string {
+	return kubeletExecStartForBinary(labels, "/usr/local/bin/kubelet")
+}
+
+func kubeletExecStartForBinary(labels map[string]string, binary string) string {
 	args := []string{
-		"/usr/local/bin/kubelet",
+		binary,
 		"--kubeconfig=" + KubeletKubeconfigPath,
 		"--config=" + KubeletConfigPath,
 		"--fail-swap-on=false",
@@ -1417,7 +1548,7 @@ func configureContainerd(info *HostInfo, configPaths ...string) error {
 	return nil
 }
 
-func installCrictl() error {
+func installCrictl(runtimeEndpoint string) error {
 	slog.Info("--- Installing crictl ---")
 
 	versions := map[string]string{
@@ -1478,9 +1609,11 @@ func installCrictl() error {
 		return fmt.Errorf("install crictl binary: %w", err)
 	}
 
-	data, err := NodeConfigs.ReadFile("configassets/crictl.yaml")
+	data, err := renderTemplateFromEmbed(NodeConfigs, "configassets/crictl.yaml", map[string]any{
+		"Endpoint": resolveCrictlEndpoint(runtimeEndpoint),
+	})
 	if err != nil {
-		return fmt.Errorf("read crictl config: %w", err)
+		return fmt.Errorf("render crictl config: %w", err)
 	}
 
 	if err := writeFileAsRoot("/etc/crictl.yaml", data, 0644); err != nil {
@@ -1506,6 +1639,40 @@ func enableKubelet(labels map[string]string) error {
 	}
 
 	if err := RunCmdCapture("systemctl", "start", "kubelet"); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// detectedKubeletBinary returns the pre-installed kubelet path for
+// bootstrap-only joins, falling back to the kubehubcli-managed location.
+func detectedKubeletBinary() string {
+	if path, err := exec.LookPath("kubelet"); err == nil && path != "" {
+		return path
+	}
+	return "/usr/local/bin/kubelet"
+}
+
+// restartKubeletForBootstrap points the kubelet service at the detected
+// pre-installed binary with kubehubcli's kubeconfig/config, then enables
+// and restarts it. Used by --bootstrap-only, which installs nothing.
+func restartKubeletForBootstrap(labels map[string]string) error {
+	slog.Info("--- Restarting kubelet (bootstrap-only) ---")
+
+	if _, err := writeKubeletServiceForBinary(labels, detectedKubeletBinary()); err != nil {
+		return fmt.Errorf("write kubelet service: %w", err)
+	}
+
+	if err := RunCmdCapture("systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+
+	if err := RunCmdCapture("systemctl", "enable", "kubelet"); err != nil {
+		return err
+	}
+
+	if err := RunCmdCapture("systemctl", "restart", "kubelet"); err != nil {
 		return err
 	}
 

@@ -156,6 +156,15 @@ func newJoinPlan(info *HostInfo, opts *JoinOptions, preflight *PreflightResult, 
 		plan.Network = append(plan.Network, preflight.NetworkPlan...)
 	}
 
+	if opts != nil && opts.BootstrapOnly {
+		plan.System = append(plan.System,
+			JoinPlanItem{Summary: "Write kubelet and control-plane configuration", Description: "PKI under /var/lib/kubelet/pki and /etc/kubernetes/pki; kubelet, controller-manager, and scheduler kubeconfigs; kubelet config"},
+			JoinPlanItem{Summary: "Create control-plane static pods", Description: "controller-manager and scheduler manifests in " + StaticPodPath},
+			JoinPlanItem{Summary: "Restart pre-installed kubelet", Description: "No software will be installed or changed"},
+		)
+		return plan
+	}
+
 	plan.System = append(plan.System,
 		JoinPlanItem{Summary: "Apply Kubernetes kernel settings", Description: "/etc/sysctl.d/98-kubernetes.conf"},
 		JoinPlanItem{Summary: "Write kubelet and control-plane configuration", Description: "/var/lib/kubelet config and PKI; /etc/kubernetes kubeconfigs and manifests"},

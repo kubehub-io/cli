@@ -34,24 +34,28 @@ func nodeJoinCmd(cfg *kubehubcli.Config) *cobra.Command {
 			cluster, _ := cmd.Flags().GetString("cluster")
 			nodeIP, _ := cmd.Flags().GetString("node-ip")
 			disableGvisor, _ := cmd.Flags().GetBool("disable-gvisor")
+			bootstrapOnly, _ := cmd.Flags().GetBool("bootstrap-only")
+			containerRuntimeEndpoint, _ := cmd.Flags().GetString("container-runtime-endpoint")
 			if cluster == "" {
 				cmd.Help()
 				os.Exit(1)
 			}
 
 			opts := &kubehubcli.JoinOptions{
-				ClusterName:   cluster,
-				NodeIP:        nodeIP,
-				ServerURL:     cfg.Server,
-				OIDCIssuerURL: cfg.Issuer,
-				OIDCClientID:  cfg.ClientID,
-				Token:         cfg.Token,
-				WaitMessage:   "Waiting for node registration",
-				Verbose:       verbose,
-				DeviceMode:    deviceMode,
-				InstallGvisor: !disableGvisor,
-				Labels:        getMapFlag(cmd, "label"),
-				Annotations:   getMapFlag(cmd, "annotation"),
+				ClusterName:              cluster,
+				NodeIP:                   nodeIP,
+				ServerURL:                cfg.Server,
+				OIDCIssuerURL:            cfg.Issuer,
+				OIDCClientID:             cfg.ClientID,
+				Token:                    cfg.Token,
+				WaitMessage:              "Waiting for node registration",
+				Verbose:                  verbose,
+				DeviceMode:               deviceMode,
+				InstallGvisor:            !disableGvisor && !bootstrapOnly,
+				BootstrapOnly:            bootstrapOnly,
+				ContainerRuntimeEndpoint: containerRuntimeEndpoint,
+				Labels:                   getMapFlag(cmd, "label"),
+				Annotations:              getMapFlag(cmd, "annotation"),
 			}
 
 			if err := kubehubcli.JoinCluster(opts); err != nil {
@@ -62,6 +66,8 @@ func nodeJoinCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
 	cmd.Flags().String("node-ip", "", "Node IP address (auto-detected if not set)")
 	cmd.Flags().Bool("disable-gvisor", false, "Do not install gVisor (runsc) or register the runsc containerd runtime handler")
+	cmd.Flags().Bool("bootstrap-only", false, "Minimal join for a pre-installed kubelet: write PKI, kubelet/controller-manager/scheduler kubeconfigs, kubelet config, and static pods, then restart kubelet; install no software (fails if kubelet is not installed)")
+	cmd.Flags().String("container-runtime-endpoint", "", "CRI runtime endpoint written to kubelet/crictl config (default containerd unix:///run/containerd/containerd.sock), e.g. unix:///var/run/crio/crio.sock for CRI-O; a bare socket path is treated as unix")
 	cmd.Flags().StringArray("label", nil, "Node label (key=value, can be specified multiple times)")
 	cmd.Flags().StringArray("annotation", nil, "Node annotation (key=value, can be specified multiple times)")
 	cmd.MarkFlagRequired("cluster")

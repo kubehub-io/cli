@@ -1,0 +1,322 @@
+name: e2e
+
+# End-to-end test copied from kubehub-io/example's pipeline.yaml and
+# adapted for this repository: builds kubehubcli from the PR head,
+# creates a real KubeHub cluster, joins Instabox VM(s) with the built
+# binary, joins it as a node, and applies the
+# sample workload. More scenarios will be added incrementally. Secrets (Kubehub_TOKEN, Instabox_TOKEN) are copied
+# from the example repo into this repo's settings.
+#
+# The e2e job needs build-and-test (same workflow) so each PR round
+# runs unit build/vet/test before the expensive cluster pipeline.
+# Cleanup: the cluster is kept across runs and reused (created once,
+# then --reconcile); each run deletes its node and recreates the VM.
+# Automation always tears down node+VM unless a human sets
+# skip_cleanup=true on manual dispatch to keep them for debugging.
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+  workflow_dispatch:
+    inputs:
+      skip_cleanup:
+        description: 'Keep the VM and its joined node at the end of the run for manual testing/debugging (the cluster is always kept and reused; PR automation always deletes node+VM)'
+        type: boolean
+        default: false
+        required: true
+      kubehubcli_ref:
+        description: 'kubehubcli ref in this repo to build on manual dispatch (default: dispatch ref HEAD)'
+        type: string
+        default: ''
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || inputs.kubehubcli_ref || github.ref }}
+  cancel-in-progress: false
+
+env:
+  INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+  VM_NAME: vm-e2e
+  KUBEHUB_CLUSTER_NAME: cluster-e2e
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.kubehubcli_ref || github.sha }}
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v6
+        with:
+          go-version: '1.26'
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+
+  create-vm:
+    name: E2E cluster pipeline
+    needs: build-and-test
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.kubehubcli_ref || github.sha }}
+
+      - name: Verify required secrets
+        run: |
+          missing=0
+          if [ -z "${{ secrets.Kubehub_TOKEN }}" ]; then
+            echo "::error::Secret Kubehub_TOKEN is not set"
+            missing=1
+          fi
+          if [ -z "${{ secrets.Instabox_TOKEN }}" ]; then
+            echo "::error::Secret Instabox_TOKEN is not set"
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            echo "Set both secrets in the repository settings, then re-run this workflow."
+            exit 1
+          fi
+          echo "All required secrets are present."
+          if [ ! -f ".github/e2e/cluster_spec.json" ]; then
+            echo "::error::Cluster spec not found: .github/e2e/cluster_spec.json"
+            exit 1
+          fi
+          if [ ! -f ".github/e2e/example_webserver.yaml" ]; then
+            echo "::error::Example webserver manifest not found: .github/e2e/example_webserver.yaml"
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+          # No lockfile in this repo: the install below is a global CLI
+          # install (`npm install -g`), not `npm ci`, so there is nothing
+          # for setup-node's npm cache to key on.
+          package-manager-cache: false
+
+      - name: Install instabox CLI
+        run: npm install -g instabox@latest
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v6
+        with:
+          go-version: '1.26'
+
+      # Build both arches from the PR ref: the runner's arch for the
+      # cluster-create steps below, and the VM's arch (detected later)
+      # pushed into the VM with `instabox push`.
+      - name: Build kubehubcli from checkout (amd64 + arm64)
+        run: |
+          VERSION="$(git rev-parse --short HEAD)"
+          echo "Building kubehubcli from ${VERSION}"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=${VERSION}+ci" -o /tmp/kubehubcli_linux_amd64 ./cmd/kubehubcli
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "-X main.version=${VERSION}+ci" -o /tmp/kubehubcli_linux_arm64 ./cmd/kubehubcli
+          RUNNER_ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
+          sudo install -m 0755 "/tmp/kubehubcli_linux_${RUNNER_ARCH}" /usr/bin/kubehubcli
+          kubehubcli --version
+
+      - name: Create Kubehub cluster
+        id: cluster
+        run: |
+          # .github/e2e/cluster_spec.json templates .metadata.name as
+          # ${KUBEHUB_CLUSTER_NAME}; render it to this run's cluster name.
+          sed "s|\${KUBEHUB_CLUSTER_NAME}|${KUBEHUB_CLUSTER_NAME}|g" \
+            .github/e2e/cluster_spec.json > /tmp/cluster_spec.json
+          # --reconcile: on 409 (re-run) merge the spec onto the existing
+          # cluster. --wait -o json (kubehubcli >= v0.6.5): poll until
+          # status.publicDns is populated (10m timeout), then emit only
+          # the Cluster JSON on stdout.
+          kubehubcli cluster create --from-json /tmp/cluster_spec.json --reconcile --wait -o json --verbose --token "$Kubehub_TOKEN" \
+            > /tmp/cluster.json
+          fqdn="$(jq -r '.status.publicDns // empty' /tmp/cluster.json)"
+          if [ -z "$fqdn" ]; then
+            echo "::error::cluster create did not return status.publicDns"
+            cat /tmp/cluster.json
+            exit 1
+          fi
+          echo "Cluster public FQDN: $fqdn"
+          echo "server=https://${fqdn}:6443" >> "$GITHUB_OUTPUT"
+        env:
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
+      - name: Remove leftover VM from previous run
+        run: instabox rm "$VM_NAME" --yes || true
+        env:
+          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+
+      - name: "Create Linux VM (medium: 4 vCPU / 8 GiB)"
+        run: |
+          instabox create --name "$VM_NAME" --vcpus 4 --mem-mib 8192
+        env:
+          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+
+      # Push the binary built off the PR ref into the VM (lands in the
+      # VM user's $HOME), then install it from there.
+      - name: Install built kubehubcli in VM
+        run: |
+          set -euo pipefail
+          VM_ARCH_RAW="$(instabox exec "$VM_NAME" -- uname -m)"
+          case "$VM_ARCH_RAW" in
+            x86_64) VM_ARCH=amd64 ;;
+            aarch64|arm64) VM_ARCH=arm64 ;;
+            *) echo "::error::unsupported VM arch: $VM_ARCH_RAW"; exit 1 ;;
+          esac
+          echo "VM arch: ${VM_ARCH_RAW} -> ${VM_ARCH}"
+          instabox push "$VM_NAME" "/tmp/kubehubcli_linux_${VM_ARCH}"
+          instabox exec "$VM_NAME" --timeout 120 --stream -- bash -lc "sudo install -m 0755 \"\$HOME/kubehubcli_linux_${VM_ARCH}\" /usr/bin/kubehubcli && kubehubcli --version"
+        env:
+          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+
+      # --yes skips kubehubcli's interactive confirmation prompt (no TTY in CI).
+      # --timeout 600 is the instabox exec maximum; joining installs node software.
+      - name: Join VM to Kubehub cluster
+        run: |
+          instabox exec "$VM_NAME" --timeout 600 --stream \
+            --env Kubehub_TOKEN="$Kubehub_TOKEN" \
+            --env KUBEHUB_CLUSTER_NAME="$KUBEHUB_CLUSTER_NAME" \
+            -- bash -lc 'sudo kubehubcli node join --cluster "$KUBEHUB_CLUSTER_NAME" --device-mode --token "$Kubehub_TOKEN" --yes'
+        env:
+          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
+
+      - name: Sleep for 5 minutes
+        run: |
+          echo "Sleeping for 5 minutes"
+          sleep 300
+      - name: Setup kubectl
+        run: |
+          ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
+          KUBECTL_VERSION="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
+          curl -fsSL -o /tmp/kubectl \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl"
+          sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
+          kubectl version --client
+
+      # Mint a short-lived GitHub OIDC token for audience kubehub-example
+      # (matches spec.authentication.oidcProviders[0] in
+      # .github/e2e/cluster_spec.json; requires `id-token: write` above), inspect
+      # and print its claims, then use it as the kubectl bearer token —
+      # following haitch/jwtInspector's tokenTest workflow (Get Id Token ->
+      # Token Inspect -> print claims -> kubectl). The inspector logs the
+      # full header + payload; the print step below highlights the claims
+      # cluster_spec.json validates/maps on. Expected:
+      #   iss = https://token.actions.githubusercontent.com
+      #   aud = kubehub-example
+      #   sub = repo:kubehub-io@294960805/cli@1317671983 (+ ref suffix)
+      #   ref = refs/pull/N/merge on PRs (-> user github:test:kubehub-io/cli;
+      #          refs/heads/main on manual dispatch -> github:prod:kubehub-io/cli;
+      #          bound to the admin ClusterRole in `default`)
+      # Acquired immediately before apply because GitHub OIDC tokens
+      # expire ~10 minutes after issue. The raw token is never printed;
+      # it is passed to kubectl via env and masked in the apply step.
+      - name: Get Id Token
+        uses: actions/github-script@v9
+        id: idtoken
+        with:
+          script: |
+            const id_token = await core.getIDToken('kubehub-example')
+            core.setOutput('id_token', id_token)
+            core.info(`GitHub OIDC token length: ${id_token.length}`)
+
+      - name: Token Inspect
+        id: tokenInspect
+        uses: haitch/jwtInspector@v0.3.0
+        with:
+          token: ${{ steps.idtoken.outputs.id_token }}
+
+      - name: Print token claims
+        run: |
+          echo "Issuer:     ${{ steps.tokenInspect.outputs.issuer }}"
+          echo "Subject:    ${{ steps.tokenInspect.outputs.subject }}"
+          echo "Audience:   ${{ steps.tokenInspect.outputs.audience }}"
+          echo "ref:        ${{ steps.tokenInspect.outputs.claim_ref }}"
+          echo "repository: ${{ steps.tokenInspect.outputs.claim_repository }}"
+          echo "event_name: ${{ steps.tokenInspect.outputs.claim_event_name }}"
+          echo "actor:      ${{ steps.tokenInspect.outputs.claim_actor }}"
+
+      - name: Apply example webserver
+        run: |
+          echo "::add-mask::$ID_TOKEN"
+          kubectl -v 6 --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
+            --insecure-skip-tls-verify=true apply -f .github/e2e/example_webserver.yaml
+          kubectl -v 6 --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
+            --insecure-skip-tls-verify=true get pods,deployments,services,hubhttproutes -n default
+          # Scenario: workload actually becomes ready on the joined node
+          # (same step while the OIDC token is still fresh).
+          kubectl --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
+            --insecure-skip-tls-verify=true rollout status deployment/samplewebapp -n default --timeout=300s
+          READY=""
+          for _ in $(seq 1 30); do
+            READY="$(kubectl --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
+              --insecure-skip-tls-verify=true get pods -n default -l app=samplewebapp \
+              -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
+            [ "$READY" = "True" ] && break
+            sleep 10
+          done
+          if [ "$READY" != "True" ]; then
+            echo "::error::samplewebapp pod did not become Ready (last state: ${READY:-unknown})"
+            kubectl --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
+              --insecure-skip-tls-verify=true get pods -n default -o wide
+            exit 1
+          fi
+          echo "samplewebapp rollout ready"
+        env:
+          ID_TOKEN: ${{ steps.idtoken.outputs.id_token }}
+          KUBEHUB_API_SERVER: ${{ steps.cluster.outputs.server }}
+
+      - name: Write job summary
+        run: |
+          {
+            echo "## kubehubcli e2e pipeline"
+            echo ""
+            echo "- kubehubcli version: $(kubehubcli --version) (PR: ${{ github.event.pull_request.number || 'n/a' }})"
+            echo "- Cluster: \`${KUBEHUB_CLUSTER_NAME}\` (${{ steps.cluster.outputs.server }})"
+            echo "- Cleanup skipped (env kept): ${{ inputs.skip_cleanup }}"
+            echo "- Scenarios passed: cluster create (reconcile+wait), node join, webserver apply+rollout"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Teardown policy: the cluster is KEPT across runs and reused
+      # (next run reconciles/waits on it); only the node is deleted and
+      # the VM recreated each run. Automation always tears down
+      # node+VM (always(), including after failure/cancellation) unless
+      # a human sets skip_cleanup=true on manual dispatch to keep them
+      # for testing/debugging. Reset inside the VM also deregisters
+      # the node via the API; the runner-side node delete is a
+      # best-effort backstop. Teardown commands are best-effort
+      # (|| true) so they never mask the original job result; a
+      # leftover VM is removed by the next run's pre-clean step.
+      - name: Delete node and VM (keep cluster)
+        if: ${{ !inputs.skip_cleanup && always() }}
+        run: |
+          instabox exec "$VM_NAME" --timeout 300 --stream \
+            --env Kubehub_TOKEN="$Kubehub_TOKEN" \
+            --env KUBEHUB_CLUSTER_NAME="$KUBEHUB_CLUSTER_NAME" \
+            -- bash -lc 'kubehubcli reset --cluster "$KUBEHUB_CLUSTER_NAME" --token "$Kubehub_TOKEN" --yes || true' || true
+          VM_HOSTNAME="$(instabox exec "$VM_NAME" -- hostname 2>/dev/null || true)"
+          if [ -n "$VM_HOSTNAME" ]; then
+            kubehubcli node delete --cluster "$KUBEHUB_CLUSTER_NAME" --node "$VM_HOSTNAME" --token "$Kubehub_TOKEN" --yes || true
+          fi
+          instabox rm "$VM_NAME" --yes || true
+        env:
+          INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}

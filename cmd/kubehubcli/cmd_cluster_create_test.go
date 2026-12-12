@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kubehub-io/kubehubcli/pkg/kubehubcli"
+	"github.com/spf13/cobra"
 )
 
 func TestClusterCreateCmdBuildsRequest(t *testing.T) {
@@ -651,5 +652,23 @@ func TestNodeDeleteJSONOutput(t *testing.T) {
 	}
 	if doc["deleted"] != true || doc["node"] != "node1" || doc["cluster"] != "demo" {
 		t.Errorf("decoded result = %v, want cluster=demo node=node1 deleted=true", doc)
+	}
+}
+
+func TestJoinAndSetupBootstrapOnlyFlags(t *testing.T) {
+	for name, cmd := range map[string]*cobra.Command{
+		"node join": nodeJoinCmd(&kubehubcli.Config{}),
+		"setup":     setupCmd(&kubehubcli.Config{}),
+	} {
+		if flag := cmd.Flags().Lookup("bootstrap-only"); flag == nil {
+			t.Errorf("%s: --bootstrap-only flag missing", name)
+		} else if flag.Value.String() != "false" {
+			t.Errorf("%s: --bootstrap-only default = %q, want false", name, flag.Value.String())
+		}
+		if flag := cmd.Flags().Lookup("container-runtime-endpoint"); flag == nil {
+			t.Errorf("%s: --container-runtime-endpoint flag missing", name)
+		} else if flag.Value.String() != "" {
+			t.Errorf("%s: --container-runtime-endpoint default = %q, want empty", name, flag.Value.String())
+		}
 	}
 }

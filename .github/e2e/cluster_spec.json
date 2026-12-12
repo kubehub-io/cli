@@ -1,0 +1,72 @@
+
+  {
+    "metadata":{
+      "name": "${KUBEHUB_CLUSTER_NAME}"
+    },
+    "spec": {
+      "region": "us-west-2",
+      "network": {
+        "cni": "flannel"
+      },
+      "storageProfile": {
+        "backend": "local-path-provisioner"
+      },
+      "monitoringProfile": {
+        "enabled": true
+      },
+      "managedControllerProfile": {
+        "enabledControllers": [
+          "cnpg",
+          "agent-sandbox"
+        ]
+      },
+      "authentication": {
+        "oidcProviders": [
+          {
+            "name": "github-integration",
+            "issuer": {
+              "url": "https://token.actions.githubusercontent.com", 
+              "audiences": ["kubehub-example"],
+              "audienceMatchPolicy": "MatchAny"
+            },
+            "claimValidationRules": [
+              {
+                "expression": "claims.sub.startsWith(\"repo:kubehub-io@294960805/cli@1317671983\")",
+                "message":    "unexpected GitHub subject"
+              }
+            ],
+            "claimMappings": {
+              "username": {
+                "expression": "\"github:\" + (claims.ref == \"refs/heads/main\" ? \"prod\" : \"test\") + \":\" + claims.repository"
+              },
+              "extra": [
+                {"key": "github-workflow/actor", "valueExpression": "claims.actor"},
+                {"key": "github-workflow/ref", "valueExpression": "claims.ref"},
+                {"key": "github-workflow/commit", "valueExpression": "claims.sha"},
+                {"key": "github-workflow/run-id", "valueExpression": "claims.run_id"}
+              ]
+            }
+          }
+        ]
+      },
+      "authorization": {
+        "roleBindings": [
+          {
+            "name":      "github-user-binding",
+            "namespace": "default",
+            "roleRef":   {"kind": "ClusterRole", "name": "cluster-admin"},
+            "subjects": [
+              {
+                "kind": "User",
+                "name": "github:prod:kubehub-io/cli"
+              },
+              {
+                "kind": "User",
+                "name": "github:test:kubehub-io/cli"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
