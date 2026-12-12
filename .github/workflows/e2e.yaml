@@ -281,7 +281,8 @@ jobs:
               done
               grep -q "containerRuntimeEndpoint: unix:///var/run/crio/crio.sock" /var/lib/kubelet/config.yaml
               grep -q "readOnlyPort: 0" /var/lib/kubelet/config.yaml
-              systemctl cat kubelet | grep -q "ExecStart=/usr/local/bin/kubelet"
+              systemctl cat kubelet > /tmp/kubelet-unit.txt
+              grep -q "ExecStart=/usr/local/bin/kubelet" /tmp/kubelet-unit.txt
               if [ "$CONTAINERD_BEFORE" = "absent" ] && command -v containerd > /dev/null; then
                 echo "::error::containerd appeared: --bootstrap-only must not install software"
                 exit 1
