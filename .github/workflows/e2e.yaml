@@ -199,18 +199,6 @@ jobs:
         env:
           Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
 
-      # Scenario: re-running create with --reconcile against the existing
-      # cluster (409 path) succeeds and returns the same publicDns.
-      - name: "Scenario: cluster create --reconcile is idempotent"
-        run: |
-          set -euo pipefail
-          kubehubcli cluster create --from-json /tmp/cluster_spec.json --reconcile --wait -o json --token "$Kubehub_TOKEN" > /tmp/cluster-reconciled.json
-          jq -e --arg fqdn "$(jq -r '.status.publicDns' /tmp/cluster.json)" \
-            '.status.publicDns == $fqdn' /tmp/cluster-reconciled.json > /dev/null
-          echo "reconcile idempotency passed"
-        env:
-          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
-
       - name: "Create Linux VM (medium: 4 vCPU / 8 GiB)"
         run: |
           instabox create --name "$VM_NAME" --vcpus 4 --mem-mib 8192
@@ -389,6 +377,32 @@ jobs:
           echo "Sleeping for 5 minutes"
           sleep 300
 
+      # Scenario: re-running create with --reconcile against the existing
+      # cluster (409 path) succeeds and returns the same publicDns.
+      # Placed after join+settle and retried: the API rejects reconcile
+      # with 409 CONFLICT while the cluster is still in
+      # ClusterState_Creating (publicDns appears before Ready).
+      - name: "Scenario: cluster create --reconcile is idempotent"
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 20); do
+            if kubehubcli cluster create --from-json /tmp/cluster_spec.json --reconcile --wait -o json --token "$Kubehub_TOKEN" > /tmp/cluster-reconciled.json 2> /tmp/reconcile.err; then
+              break
+            fi
+            echo "reconcile attempt ${attempt} failed; retrying in 30s..."
+            cat /tmp/reconcile.err
+            if [ "$attempt" = "20" ]; then
+              echo "::error::cluster create --reconcile did not succeed after 20 attempts"
+              exit 1
+            fi
+            sleep 30
+          done
+          jq -e --arg fqdn "$(jq -r '.status.publicDns' /tmp/cluster.json)" \
+            '.status.publicDns == $fqdn' /tmp/cluster-reconciled.json > /dev/null
+          echo "reconcile idempotency passed"
+        env:
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
+
       # Everything from here to the teardown steps talks to the live cluster,
       # so it must run before "Delete Kubehub cluster" below.
       - name: Setup kubectl
@@ -531,6 +545,21 @@ jobs:
             -- bash -lc 'kubehubcli destroy --cluster "$KUBEHUB_CLUSTER_NAME" --device-mode --token "$Kubehub_TOKEN" --yes'
         env:
           INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
+
+      # Fallback teardown: `destroy` above needs a joined VM. If the VM
+      # was never created/joined (early failure), delete the cluster
+      # directly via the API so it does not leak.
+      - name: Delete Kubehub cluster via API (fallback)
+        if: ${{ !inputs.skip_cleanup && always() && steps.delete-cluster.outcome == 'failure' }}
+        run: |
+          set -uo pipefail
+          ETAG="$(kubehubcli cluster info --cluster "$KUBEHUB_CLUSTER_NAME" -o json --token "$Kubehub_TOKEN" 2>/dev/null | jq -r '.metadata.etag // empty')"
+          curl -fsS -X DELETE \
+            -H "Authorization: Bearer $Kubehub_TOKEN" \
+            ${ETAG:+-H "If-Match: $ETAG"} \
+            "https://api.kubehub.io/apis/v202611/clusters/${KUBEHUB_CLUSTER_NAME}" || true
+        env:
           Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
 
       - name: Delete VM
