@@ -45,8 +45,8 @@ concurrency:
 
 env:
   INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
-  VM_NAME: vm-e2e
-  KUBEHUB_CLUSTER_NAME: cluster-e2e
+  VM_NAME: vm-clie2e-${{ github.run_number }}
+  KUBEHUB_CLUSTER_NAME: cluster-clie2e-${{ github.run_number }}
 
 jobs:
   build-and-test:
