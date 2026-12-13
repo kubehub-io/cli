@@ -71,7 +71,17 @@ jobs:
   create-vm:
     name: E2E cluster pipeline
     needs: build-and-test
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    # Fork PRs have no access to repository secrets; skip them.
+    # Dependabot PRs likewise run without Actions secrets (GitHub only
+    # passes the separate Dependabot secret store to Dependabot-triggered
+    # runs), so skip e2e there too: dependency bumps are gated by
+    # build-and-test/CodeQL, and a maintainer can manually dispatch this
+    # workflow (which does receive secrets) to run e2e on such a SHA.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+           github.event.pull_request.user.login != 'dependabot[bot]' &&
+           !startsWith(github.head_ref, 'dependabot/')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
