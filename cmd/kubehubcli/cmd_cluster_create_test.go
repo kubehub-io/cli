@@ -655,6 +655,192 @@ func TestNodeDeleteJSONOutput(t *testing.T) {
 	}
 }
 
+func writeSpecFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := t.TempDir() + "/" + name
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestClusterCreateFromYAMLSpec(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		if got := body["metadata"].(map[string]any)["name"]; got != "from-yaml" {
+			t.Errorf("metadata.name = %v, want from-yaml", got)
+		}
+		spec := body["spec"].(map[string]any)
+		if got := spec["region"]; got != "local" {
+			t.Errorf("spec.region = %v, want local", got)
+		}
+		if got := spec["network"].(map[string]any)["cni"]; got != "cilium" {
+			t.Errorf("spec.network.cni = %v, want cilium", got)
+		}
+		if got := spec["storageProfile"].(map[string]any)["backend"]; got != "longhorn" {
+			t.Errorf("spec.storageProfile.backend = %v, want longhorn", got)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+
+	path := writeSpecFile(t, "spec.yaml", `
+metadata:
+  name: from-yaml
+spec:
+  region: local
+  network:
+    cni: cilium
+  storageProfile:
+    backend: longhorn
+`)
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"create", "--from-spec", path})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got := output.String(); got != "Cluster from-yaml created successfully\n" {
+		t.Errorf("output = %q", got)
+	}
+}
+
+func TestClusterCreateFromYAMLReconcile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/apis/v202611/clusters":
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprint(w, `{"error":{"code":"ALREADY_EXISTS","message":"cluster already exists"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/v202611/clusters/demo":
+			fmt.Fprint(w, `{"metadata":{"name":"demo","etag":"etag-1"},"spec":{"region":"old-region","network":{"cni":"cilium"}}}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/apis/v202611/clusters/demo":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode update body: %v", err)
+			}
+			spec := body["spec"].(map[string]any)
+			if got := spec["region"]; got != "new-region" {
+				t.Errorf("spec.region = %v, want new-region", got)
+			}
+			if got := spec["network"].(map[string]any)["cni"]; got != "flannel" {
+				t.Errorf("spec.network.cni = %v, want flannel", got)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	path := writeSpecFile(t, "spec.yml", `
+metadata:
+  name: demo
+spec:
+  region: new-region
+  network:
+    cni: flannel
+`)
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"create", "--from-spec", path, "--reconcile"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got := output.String(); got != "Cluster demo already existed; reconciled successfully\n" {
+		t.Errorf("output = %q", got)
+	}
+}
+
+func TestClusterCreateFromSpecRejectsUnsupportedType(t *testing.T) {
+	path := writeSpecFile(t, "spec.txt", `{"metadata":{"name":"demo"}}`)
+	cmd := clusterCmd(&kubehubcli.Config{Server: "http://127.0.0.1:1", Token: "test-token"})
+	cmd.SetArgs([]string{"create", "--from-spec", path})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "unsupported spec file") || !strings.Contains(err.Error(), ".json, .yaml, or .yml") {
+		t.Fatalf("Execute() error = %v, want unsupported spec file type error", err)
+	}
+}
+
+func TestClusterCreateFromSpecInvalidYAML(t *testing.T) {
+	path := writeSpecFile(t, "spec.yaml", ":\n\t- [\n")
+	cmd := clusterCmd(&kubehubcli.Config{Server: "http://127.0.0.1:1", Token: "test-token"})
+	cmd.SetArgs([]string{"create", "--from-spec", path})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "does not contain valid YAML") {
+		t.Fatalf("Execute() error = %v, want invalid YAML error", err)
+	}
+}
+
+func TestClusterCreateFromSpecAndFromJSONConflict(t *testing.T) {
+	cmd := clusterCmd(&kubehubcli.Config{Server: "http://127.0.0.1:1", Token: "test-token"})
+	cmd.SetArgs([]string{"create", "--from-spec", "spec.yaml", "--from-json", "spec.json"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--from-spec and --from-json cannot be used together") {
+		t.Fatalf("Execute() error = %v, want --from-spec/--from-json conflict", err)
+	}
+}
+
+func TestClusterCreateFromJSONDeprecatedAlias(t *testing.T) {
+	var logBuf bytes.Buffer
+	oldLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+
+	path := writeSpecFile(t, "spec.json", `{"metadata":{"name":"from-file"},"spec":{"region":"local"}}`)
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"create", "--from-json", path})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got := output.String(); got != "Cluster from-file created successfully\n" {
+		t.Errorf("output = %q", got)
+	}
+	if !strings.Contains(logBuf.String(), "deprecated") || !strings.Contains(logBuf.String(), "--from-spec") {
+		t.Errorf("stderr log = %q, want deprecation warning naming --from-spec", logBuf.String())
+	}
+
+	// The deprecation warning must not pollute stdout in -o json mode.
+	cmd = clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"create", "--from-json", path, "-o", "json"})
+	output.Reset()
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute(-o json) error = %v", err)
+	}
+	if strings.Contains(output.String(), "deprecated") {
+		t.Errorf("-o json stdout contains deprecation warning:\n%s", output.String())
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(output.Bytes(), &doc); err != nil {
+		t.Fatalf("-o json stdout does not parse as JSON: %v\n%s", err, output.String())
+	}
+}
+
 func TestJoinAndSetupBootstrapOnlyFlags(t *testing.T) {
 	for name, cmd := range map[string]*cobra.Command{
 		"node join": nodeJoinCmd(&kubehubcli.Config{}),

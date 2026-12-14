@@ -10,12 +10,14 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	v202611 "github.com/kubehub-io/kubehubcli/pkg/clientlib/v202611"
 	"github.com/kubehub-io/kubehubcli/pkg/kubehubcli"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 // clusterPollInterval is how often --wait polls for status.publicDns.
@@ -23,6 +25,40 @@ import (
 var clusterPollInterval = 10 * time.Second
 
 const clusterWaitFlagHelp = "Wait until status.publicDns is populated, polling every 10s, e.g. 'kubehubcli cluster create --wait -o json ... | jq -r .status.publicDns'"
+
+// loadClusterSpecFile reads a cluster spec file and returns it as JSON
+// bytes for the API. The format is detected from the file extension:
+// .json is validated and passed through, .yaml/.yml is converted to
+// JSON, and any other type is rejected.
+func loadClusterSpecFile(path string) ([]byte, error) {
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".json", ".yaml", ".yml":
+	default:
+		return nil, fmt.Errorf("unsupported spec file %q: --from-spec accepts .json, .yaml, or .yml files", path)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read cluster spec file: %w", err)
+	}
+	if ext == ".json" {
+		if !json.Valid(data) {
+			return nil, fmt.Errorf("cluster spec file %q does not contain valid JSON", path)
+		}
+		return data, nil
+	}
+
+	var document any
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return nil, fmt.Errorf("cluster spec file %q does not contain valid YAML: %w", path, err)
+	}
+	converted, err := json.Marshal(document)
+	if err != nil {
+		return nil, fmt.Errorf("convert cluster spec file %q from YAML to JSON: %w", path, err)
+	}
+	return converted, nil
+}
 
 func validateClusterWait(wait bool, timeout time.Duration) error {
 	if wait && timeout <= 0 {
@@ -151,8 +187,20 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 			if err := validateClusterWait(wait, waitTimeout); err != nil {
 				return err
 			}
+			fromSpec, _ := cmd.Flags().GetString("from-spec")
+			fromSpecProvided := cmd.Flags().Changed("from-spec")
 			fromJSON, _ := cmd.Flags().GetString("from-json")
 			fromJSONProvided := cmd.Flags().Changed("from-json")
+			if fromSpecProvided && fromJSONProvided {
+				return fmt.Errorf("--from-spec and --from-json cannot be used together")
+			}
+			specPath, specProvided, specFlag := fromSpec, fromSpecProvided, "--from-spec"
+			if fromJSONProvided {
+				// Manual warning (not pflag's MarkDeprecated, which
+				// writes to stdout and would corrupt -o json output).
+				slog.Warn("flag --from-json is deprecated, use --from-spec instead")
+				specPath, specProvided, specFlag = fromJSON, true, "--from-json"
+			}
 			reconcileExisting, _ := cmd.Flags().GetBool("reconcile")
 			name, _ := cmd.Flags().GetString("name")
 			location, _ := cmd.Flags().GetString("location")
@@ -161,36 +209,33 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 			managedControllers, _ := cmd.Flags().GetString("managed-controllers")
 
 			parameterFlags := []string{"name", "location", "cni", "storage", "managed-controllers"}
-			if fromJSONProvided {
+			if specProvided {
 				for _, flag := range parameterFlags {
 					if cmd.Flags().Changed(flag) {
-						return fmt.Errorf("--from-json cannot be used with --%s", flag)
+						return fmt.Errorf("%s cannot be used with --%s", specFlag, flag)
 					}
 				}
 			}
 
 			var requestBody []byte
 			var desiredRequest v202611.ClusterRequest
-			if fromJSONProvided {
+			if specProvided {
 				var err error
-				requestBody, err = os.ReadFile(fromJSON)
+				requestBody, err = loadClusterSpecFile(specPath)
 				if err != nil {
-					return fmt.Errorf("read cluster JSON file: %w", err)
-				}
-				if !json.Valid(requestBody) {
-					return fmt.Errorf("cluster JSON file %q does not contain valid JSON", fromJSON)
+					return err
 				}
 				if reconcileExisting {
 					if err := json.Unmarshal(requestBody, &desiredRequest); err != nil {
-						return fmt.Errorf("decode cluster JSON file for reconciliation: %w", err)
+						return fmt.Errorf("decode cluster spec file for reconciliation: %w", err)
 					}
 					if desiredRequest.Metadata == nil || desiredRequest.Metadata.Name == nil || strings.TrimSpace(*desiredRequest.Metadata.Name) == "" {
-						return fmt.Errorf("--from-json with --reconcile requires metadata.name")
+						return fmt.Errorf("%s with --reconcile requires metadata.name", specFlag)
 					}
 				}
 			} else {
 				if name == "" || location == "" {
-					return fmt.Errorf("--name and --location are required unless --from-json is used")
+					return fmt.Errorf("--name and --location are required unless --from-spec is used")
 				}
 				if cni != "cilium" && cni != "flannel" {
 					return fmt.Errorf("invalid --cni %q: must be cilium or flannel", cni)
@@ -286,7 +331,7 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 			if name == "" {
 				if desiredRequest.Metadata != nil && desiredRequest.Metadata.Name != nil {
 					name = *desiredRequest.Metadata.Name
-				} else if fromJSONProvided {
+				} else if specProvided {
 					var request v202611.ClusterRequest
 					_ = json.Unmarshal(requestBody, &request)
 					if request.Metadata != nil && request.Metadata.Name != nil {
@@ -325,7 +370,8 @@ func clusterCreateCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd.Flags().String("cni", "cilium", "CNI plugin (cilium or flannel)")
 	cmd.Flags().String("storage", "local-path-provisioner", "Storage backend (longhorn or local-path-provisioner)")
 	cmd.Flags().String("managed-controllers", "", "Comma-separated managed controllers to enable")
-	cmd.Flags().String("from-json", "", "Create from a JSON request file (mutually exclusive with other create flags)")
+	cmd.Flags().String("from-spec", "", "Create from a JSON (.json) or YAML (.yaml/.yml) spec file (mutually exclusive with other create flags)")
+	cmd.Flags().String("from-json", "", "Create from a JSON request file (deprecated: use --from-spec)")
 	cmd.Flags().Bool("reconcile", false, "If the cluster already exists, apply the requested settings and reconcile it")
 	cmd.Flags().Bool("wait", false, clusterWaitFlagHelp)
 	cmd.Flags().Duration("wait-timeout", 10*time.Minute, "Maximum duration to wait for status.publicDns when --wait is set")
