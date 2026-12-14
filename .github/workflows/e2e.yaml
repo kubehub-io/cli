@@ -157,7 +157,7 @@ jobs:
           # cluster. --wait -o json (kubehubcli >= v0.6.5): poll until
           # status.publicDns is populated (10m timeout), then emit only
           # the Cluster JSON on stdout.
-          kubehubcli cluster create --from-json /tmp/cluster_spec.json --reconcile --wait -o json --verbose --token "$Kubehub_TOKEN" \
+          kubehubcli cluster create --from-spec /tmp/cluster_spec.json --reconcile --wait -o json --verbose --token "$Kubehub_TOKEN" \
             > /tmp/cluster.json
           fqdn="$(jq -r '.status.publicDns // empty' /tmp/cluster.json)"
           if [ -z "$fqdn" ]; then
@@ -209,10 +209,10 @@ jobs:
           INSTABOX_API_KEY: ${{ secrets.Instabox_TOKEN }}
           Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
 
-      - name: Sleep for 5 minutes
+      - name: Sleep for 3 minutes
         run: |
-          echo "Sleeping for 5 minutes"
-          sleep 300
+          echo "Sleeping for 3 minutes"
+          sleep 180
       - name: Setup kubectl
         run: |
           ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
