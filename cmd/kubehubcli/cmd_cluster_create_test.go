@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	v202611 "github.com/kubehub-io/kubehubcli/pkg/clientlib/v202611"
 	"github.com/kubehub-io/kubehubcli/pkg/kubehubcli"
 	"github.com/spf13/cobra"
 )
@@ -158,6 +159,50 @@ func TestClusterCreateReconcilesExistingCluster(t *testing.T) {
 	}
 	if got := output.String(); got != "Cluster demo already existed; reconciled successfully\n" {
 		t.Errorf("output = %q", got)
+	}
+}
+
+func TestMergeClusterRequestCopiesAuthenticationAndAuthorization(t *testing.T) {
+	oldProvider := "old-idp"
+	newProvider := "new-idp"
+	makeExisting := func() v202611.Cluster {
+		return v202611.Cluster{
+			Spec: &v202611.ClusterSpec{
+				Authentication: &v202611.AuthenticationProfile{
+					OidcProviders: &[]v202611.OpenIDProvider{{Name: oldProvider}},
+				},
+				Authorization: &v202611.AuthorizationProfile{
+					Rolebindings: &[]v202611.RBACRoleBinding{{Name: "old-binding"}},
+				},
+			},
+		}
+	}
+	existing := makeExisting()
+	desired := v202611.ClusterRequest{
+		Spec: &v202611.ClusterSpec{
+			Authentication: &v202611.AuthenticationProfile{
+				OidcProviders: &[]v202611.OpenIDProvider{{Name: newProvider}},
+			},
+			Authorization: &v202611.AuthorizationProfile{
+				Rolebindings: &[]v202611.RBACRoleBinding{{Name: "new-binding"}},
+			},
+		},
+	}
+
+	merged := mergeClusterRequest(existing, desired)
+	if merged.Spec.Authentication == nil || merged.Spec.Authentication.OidcProviders == nil || len(*merged.Spec.Authentication.OidcProviders) != 1 || (*merged.Spec.Authentication.OidcProviders)[0].Name != newProvider {
+		t.Fatalf("merged authentication = %+v, want provider %q", merged.Spec.Authentication, newProvider)
+	}
+	if merged.Spec.Authorization == nil || merged.Spec.Authorization.Rolebindings == nil || len(*merged.Spec.Authorization.Rolebindings) != 1 || (*merged.Spec.Authorization.Rolebindings)[0].Name != "new-binding" {
+		t.Fatalf("merged authorization = %+v, want binding new-binding", merged.Spec.Authorization)
+	}
+
+	preserved := mergeClusterRequest(makeExisting(), v202611.ClusterRequest{Spec: &v202611.ClusterSpec{}})
+	if preserved.Spec.Authentication == nil || (*preserved.Spec.Authentication.OidcProviders)[0].Name != oldProvider {
+		t.Fatalf("omitted authentication was not preserved: %+v", preserved.Spec.Authentication)
+	}
+	if preserved.Spec.Authorization == nil || (*preserved.Spec.Authorization.Rolebindings)[0].Name != "old-binding" {
+		t.Fatalf("omitted authorization was not preserved: %+v", preserved.Spec.Authorization)
 	}
 }
 
@@ -856,5 +901,105 @@ func TestJoinAndSetupBootstrapOnlyFlags(t *testing.T) {
 		} else if flag.Value.String() != "" {
 			t.Errorf("%s: --container-runtime-endpoint default = %q, want empty", name, flag.Value.String())
 		}
+	}
+}
+
+func TestClusterDeleteCmd(t *testing.T) {
+	deleted := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/v202611/clusters/demo":
+			fmt.Fprint(w, `{"metadata":{"name":"demo","etag":"etag-9"},"spec":{"region":"local"},"status":{"state":"Ready","publicDns":"demo.example.com"}}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/apis/v202611/clusters/demo":
+			deleted = true
+			if got := r.Header.Get("If-Match"); got != "etag-9" {
+				t.Errorf("If-Match = %q, want etag-9", got)
+			}
+			if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
+				t.Errorf("Authorization = %q, want Bearer test-token", got)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"delete", "--cluster", "demo"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !deleted {
+		t.Error("DELETE was not called")
+	}
+	if got := output.String(); got != "" {
+		t.Errorf("stdout = %q, want empty in text mode (logs go to stderr)", got)
+	}
+}
+
+func TestClusterDeleteJSONOutput(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/v202611/clusters/demo":
+			fmt.Fprint(w, `{"metadata":{"name":"demo","etag":"etag-9"},"spec":{"region":"local"},"status":{"state":"Ready","publicDns":"demo.example.com"}}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/apis/v202611/clusters/demo":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"delete", "--cluster", "demo", "-o", "json"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if strings.Contains(output.String(), "deleted") && strings.Contains(output.String(), "Cluster demo deleted") {
+		t.Errorf("stdout contains human success line, want only the JSON document:\n%s", output.String())
+	}
+	name, publicDNS, _ := decodeClusterStdout(t, output.String())
+	if name != "demo" || publicDNS != "demo.example.com" {
+		t.Errorf("decoded cluster = %q/%q, want demo/demo.example.com", name, publicDNS)
+	}
+}
+
+func TestClusterDeleteNotFound(t *testing.T) {
+	deleteCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/v202611/clusters/missing":
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"error":{"code":"NOT_FOUND","message":"cluster not found"}}`)
+		case r.Method == http.MethodDelete:
+			deleteCalls++
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"delete", "--cluster", "missing"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), `get cluster "missing"`) {
+		t.Fatalf("Execute() error = %v, want get cluster error", err)
+	}
+	if deleteCalls != 0 {
+		t.Errorf("DELETE calls = %d, want 0 when GET fails", deleteCalls)
+	}
+	if got := output.String(); got != "" {
+		t.Errorf("stdout = %q, want empty on error", got)
 	}
 }
