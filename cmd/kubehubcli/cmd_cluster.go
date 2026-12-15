@@ -165,6 +165,7 @@ func clusterCmd(cfg *kubehubcli.Config) *cobra.Command {
 	addOutputFlag(cmd)
 	cmd.AddCommand(clusterCreateCmd(cfg))
 	cmd.AddCommand(clusterInfoCmd(cfg))
+	cmd.AddCommand(clusterDeleteCmd(cfg))
 	cmd.AddCommand(clusterReconcileCmd(cfg))
 	return cmd
 }
@@ -469,6 +470,12 @@ func mergeClusterRequest(existing v202611.Cluster, desired v202611.ClusterReques
 				spec.ManagedControllerProfile.EnabledControllers = desired.Spec.ManagedControllerProfile.EnabledControllers
 			}
 		}
+		if desired.Spec.Authentication != nil {
+			spec.Authentication = desired.Spec.Authentication
+		}
+		if desired.Spec.Authorization != nil {
+			spec.Authorization = desired.Spec.Authorization
+		}
 	}
 	return v202611.ClusterRequest{Metadata: metadata, Spec: spec}
 }
@@ -561,6 +568,65 @@ func clusterInfoCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
 	cmd.Flags().Bool("wait", false, "Wait until status.publicDns is populated, polling every 10s, e.g. 'kubehubcli cluster info --wait -o json ... | jq -r .status.publicDns'")
 	cmd.Flags().Duration("wait-timeout", 10*time.Minute, "Maximum duration to wait for status.publicDns when --wait is set")
+	cmd.MarkFlagRequired("cluster")
+	addOutputFlag(cmd)
+	return cmd
+}
+
+func clusterDeleteCmd(cfg *kubehubcli.Config) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:          "delete",
+		Short:        "Delete a cluster",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			output, err := validatedOutputFormat()
+			if err != nil {
+				return err
+			}
+			cluster, _ := cmd.Flags().GetString("cluster")
+			if cluster == "" {
+				return fmt.Errorf("--cluster is required")
+			}
+
+			ctx := context.Background()
+
+			client, token, err := getAuthenticatedClient(ctx, cfg)
+			if err != nil {
+				return err
+			}
+
+			authHeader := withBearerToken(token)
+
+			clusterInfo, err := getClusterByName(ctx, client, cluster, authHeader)
+			if err != nil {
+				return err
+			}
+
+			var etag string
+			if clusterInfo.Metadata != nil && clusterInfo.Metadata.Etag != nil {
+				etag = *clusterInfo.Metadata.Etag
+			}
+
+			resp, err := client.DeleteCluster(ctx, cluster, &v202611.DeleteClusterParams{IfMatch: etag}, authHeader)
+			if err != nil {
+				return fmt.Errorf("delete cluster %q: %w", cluster, err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+				return fmt.Errorf("delete cluster %q: %s", cluster, v202611.ParseErrorResponse(resp))
+			}
+
+			if outputIsStructured(output) {
+				slog.Info(fmt.Sprintf("Cluster %s deleted", cluster))
+				return renderClusterObject(cmd, clusterInfo, output)
+			}
+
+			slog.Info(fmt.Sprintf("Cluster %s deleted", cluster))
+			return nil
+		},
+	}
+	cmd.Flags().String("cluster", "", "Cluster name (required)")
 	cmd.MarkFlagRequired("cluster")
 	addOutputFlag(cmd)
 	return cmd

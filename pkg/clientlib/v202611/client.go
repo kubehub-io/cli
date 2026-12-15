@@ -21,6 +21,138 @@ const (
 	BearerAuthScopes bearerAuthContextKey = "BearerAuth.Scopes"
 )
 
+// Defines values for JITRequestApproveResponseStatus.
+const (
+	Approved JITRequestApproveResponseStatus = "approved"
+)
+
+// Valid indicates whether the value is a known member of the JITRequestApproveResponseStatus enum.
+func (e JITRequestApproveResponseStatus) Valid() bool {
+	switch e {
+	case Approved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JITRequestRenewResponseStatus.
+const (
+	Renewed JITRequestRenewResponseStatus = "renewed"
+)
+
+// Valid indicates whether the value is a known member of the JITRequestRenewResponseStatus enum.
+func (e JITRequestRenewResponseStatus) Valid() bool {
+	switch e {
+	case Renewed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OpenIDIssuerAudienceMatchPolicy.
+const (
+	MatchAny OpenIDIssuerAudienceMatchPolicy = "MatchAny"
+)
+
+// Valid indicates whether the value is a known member of the OpenIDIssuerAudienceMatchPolicy enum.
+func (e OpenIDIssuerAudienceMatchPolicy) Valid() bool {
+	switch e {
+	case MatchAny:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PersonalAccessTokenPermission.
+const (
+	ClusterCreate             PersonalAccessTokenPermission = "cluster:create"
+	ClusterDelete             PersonalAccessTokenPermission = "cluster:delete"
+	ClusterDownloadKubeconfig PersonalAccessTokenPermission = "cluster:downloadKubeconfig"
+	ClusterRead               PersonalAccessTokenPermission = "cluster:read"
+	ClusterUpdate             PersonalAccessTokenPermission = "cluster:update"
+	NodeBootstrap             PersonalAccessTokenPermission = "node:bootstrap"
+	NodeCreate                PersonalAccessTokenPermission = "node:create"
+	NodeDelete                PersonalAccessTokenPermission = "node:delete"
+	NodeJoinTokenCreate       PersonalAccessTokenPermission = "nodeJoinToken:create"
+	NodeRead                  PersonalAccessTokenPermission = "node:read"
+	NodeReconcileTokenCreate  PersonalAccessTokenPermission = "nodeReconcileToken:create"
+	NodeUpdate                PersonalAccessTokenPermission = "node:update"
+)
+
+// Valid indicates whether the value is a known member of the PersonalAccessTokenPermission enum.
+func (e PersonalAccessTokenPermission) Valid() bool {
+	switch e {
+	case ClusterCreate:
+		return true
+	case ClusterDelete:
+		return true
+	case ClusterDownloadKubeconfig:
+		return true
+	case ClusterRead:
+		return true
+	case ClusterUpdate:
+		return true
+	case NodeBootstrap:
+		return true
+	case NodeCreate:
+		return true
+	case NodeDelete:
+		return true
+	case NodeJoinTokenCreate:
+		return true
+	case NodeRead:
+		return true
+	case NodeReconcileTokenCreate:
+		return true
+	case NodeUpdate:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RBACRoleRefKind.
+const (
+	ClusterRole RBACRoleRefKind = "ClusterRole"
+	Role        RBACRoleRefKind = "Role"
+)
+
+// Valid indicates whether the value is a known member of the RBACRoleRefKind enum.
+func (e RBACRoleRefKind) Valid() bool {
+	switch e {
+	case ClusterRole:
+		return true
+	case Role:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RBACSubjectKind.
+const (
+	Group          RBACSubjectKind = "Group"
+	ServiceAccount RBACSubjectKind = "ServiceAccount"
+	User           RBACSubjectKind = "User"
+)
+
+// Valid indicates whether the value is a known member of the RBACSubjectKind enum.
+func (e RBACSubjectKind) Valid() bool {
+	switch e {
+	case Group:
+		return true
+	case ServiceAccount:
+		return true
+	case User:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StorageBackend.
 const (
 	Empty                StorageBackend = ""
@@ -40,6 +172,24 @@ func (e StorageBackend) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// AuthenticationExpressionRule defines model for AuthenticationExpressionRule.
+type AuthenticationExpressionRule struct {
+	// Expression CEL expression evaluated by kube-apiserver.
+	Expression string  `json:"expression"`
+	Message    *string `json:"message,omitempty"`
+}
+
+// AuthenticationProfile When supplied on cluster update, replaces the existing authentication profile. Omit to leave it unchanged.
+type AuthenticationProfile struct {
+	// OidcProviders Additional OIDC/JWT authenticators, added alongside the platform issuer.
+	OidcProviders *[]OpenIDProvider `json:"oidcProviders,omitempty"`
+}
+
+// AuthorizationProfile When supplied on cluster update, replaces the existing authorization profile. Omit to leave it unchanged.
+type AuthorizationProfile struct {
+	Rolebindings *[]RBACRoleBinding `json:"rolebindings,omitempty"`
 }
 
 // BootstrapSecretResponse defines model for BootstrapSecretResponse.
@@ -74,6 +224,27 @@ type CertPairCollection struct {
 	Scheduler         *CertPair `json:"scheduler,omitempty"`
 }
 
+// ClaimMapping Set exactly one of claim or expression. Prefix is allowed with claim mappings.
+type ClaimMapping struct {
+	Claim      *string `json:"claim,omitempty"`
+	Expression *string `json:"expression,omitempty"`
+	Prefix     *string `json:"prefix,omitempty"`
+}
+
+// ClaimMappings defines model for ClaimMappings.
+type ClaimMappings struct {
+	Extra *[]ExtraClaimMapping `json:"extra,omitempty"`
+
+	// Groups Set exactly one of claim or expression. Prefix is allowed with claim mappings.
+	Groups *ClaimMapping `json:"groups,omitempty"`
+
+	// Uid Set exactly one of claim or expression. Prefix is allowed with claim mappings.
+	Uid *ClaimMapping `json:"uid,omitempty"`
+
+	// Username Set exactly one of claim or expression. Prefix is allowed with claim mappings.
+	Username ClaimMapping `json:"username"`
+}
+
 // Cluster defines model for Cluster.
 type Cluster struct {
 	// ApiVersion API version
@@ -103,6 +274,11 @@ type ClusterRequest struct {
 
 // ClusterSpec defines model for ClusterSpec.
 type ClusterSpec struct {
+	// Authentication When supplied on cluster update, replaces the existing authentication profile. Omit to leave it unchanged.
+	Authentication *AuthenticationProfile `json:"authentication,omitempty"`
+
+	// Authorization When supplied on cluster update, replaces the existing authorization profile. Omit to leave it unchanged.
+	Authorization            *AuthorizationProfile     `json:"authorization,omitempty"`
 	ManagedControllerProfile *ManagedControllerProfile `json:"managedControllerProfile,omitempty"`
 	MonitoringProfile        *MonitoringProfile        `json:"monitoringProfile,omitempty"`
 	Network                  *Network                  `json:"network,omitempty"`
@@ -152,6 +328,12 @@ type ComponentProfile struct {
 	Version *string `json:"version,omitempty"`
 }
 
+// ExtraClaimMapping defines model for ExtraClaimMapping.
+type ExtraClaimMapping struct {
+	Key             string `json:"key"`
+	ValueExpression string `json:"valueExpression"`
+}
+
 // HardwareInfo defines model for HardwareInfo.
 type HardwareInfo struct {
 	// Cpus CPUs
@@ -162,6 +344,174 @@ type HardwareInfo struct {
 	Memory    *Memory `json:"memory,omitempty"`
 }
 
+// JITRequestApproveDetails Grant details reconstructed from the verified signed token.
+type JITRequestApproveDetails struct {
+	// ClusterId Canonical cluster entity ID.
+	ClusterId   *string `json:"cluster_id,omitempty"`
+	ClusterRole *string `json:"cluster_role,omitempty"`
+
+	// MaxRenew Effective renewal count, as a string.
+	MaxRenew       *string `json:"max_renew,omitempty"`
+	Namespace      *string `json:"namespace,omitempty"`
+	Role           *string `json:"role,omitempty"`
+	ServiceAccount *string `json:"service_account,omitempty"`
+
+	// Source Requesting client application (`azp`) recorded at sign time.
+	Source   *string `json:"source,omitempty"`
+	TenantId *string `json:"tenant_id,omitempty"`
+
+	// ValidFor Effective validity window as a Go duration string, e.g. "1h0m0s" (default "5m0s").
+	ValidFor *string `json:"valid_for,omitempty"`
+}
+
+// JITRequestApproveRequest defines model for JITRequestApproveRequest.
+type JITRequestApproveRequest struct {
+	// JitRequestToken Signed JIT request token returned by the admin sign API. Verified against the server signing key; never usable as an authentication token.
+	JitRequestToken string `json:"jitRequestToken"`
+
+	// MaxRenew How many times the grant may be renewed after the initial window (hard limit enforced via signedRenewInfo = approvedAt + validFor*(maxRenew+1), e.g. validFor=10m/maxRenew=3 lasts 40m total). Optional — omit or 0 for the default of 3; negative values are rejected.
+	MaxRenew *int `json:"maxRenew,omitempty"`
+
+	// ValidFor Duration the grant stays valid per approval/renewal, in Go duration syntax such as "30s", "10m", "1h" or "1h30m" (written to `jit.kubehub.io/notAfter` as now+validFor). Optional — defaults to 5m when omitted. Unparseable, zero, negative, or sub-second values are rejected.
+	ValidFor *string `json:"validFor,omitempty"`
+}
+
+// JITRequestApproveResponse defines model for JITRequestApproveResponse.
+type JITRequestApproveResponse struct {
+	// ClusterRoleBindingName Created ClusterRoleBinding name (`jit-{requestId}`); present when a ClusterRoleBinding was created (clusterRole without namespace).
+	ClusterRoleBindingName *string `json:"cluster_role_binding_name,omitempty"`
+
+	// Details Grant details reconstructed from the verified signed token.
+	Details JITRequestApproveDetails `json:"details"`
+
+	// RbacAnnotations Annotations written to the created bindings — requestId, signedRenewInfo, notAfter (see the operation description).
+	RbacAnnotations *map[string]string `json:"rbac_annotations,omitempty"`
+
+	// RoleBindingName Created RoleBinding name (`jit-{requestId}-{namespace}`); present when a RoleBinding was created (role+namespace, or clusterRole+namespace).
+	RoleBindingName *string                         `json:"role_binding_name,omitempty"`
+	Status          JITRequestApproveResponseStatus `json:"status"`
+}
+
+// JITRequestApproveResponseStatus defines model for JITRequestApproveResponse.Status.
+type JITRequestApproveResponseStatus string
+
+// JITRequestRenewRequest defines model for JITRequestRenewRequest.
+type JITRequestRenewRequest struct {
+	// JitRequestToken Signed JIT request token returned by the sign API.
+	JitRequestToken string `json:"jitRequestToken"`
+}
+
+// JITRequestRenewResponse defines model for JITRequestRenewResponse.
+type JITRequestRenewResponse struct {
+	// ClusterId Cluster snowflake ID (base36) resolved from the token/URL.
+	ClusterId string `json:"cluster_id"`
+
+	// ClusterRoleBindingName ClusterRoleBinding name (`jit-{requestId}`), when a ClusterRoleBinding was renewed.
+	ClusterRoleBindingName *string `json:"cluster_role_binding_name,omitempty"`
+	Message                string  `json:"message"`
+
+	// MissingBindings Bindings named by the token that no longer exist in the cluster, if any.
+	MissingBindings *[]string `json:"missing_bindings,omitempty"`
+
+	// NotAfter Unix timestamp (seconds) written to `jit.kubehub.io/notAfter` on each renewed binding (now + ValidFor).
+	NotAfter int64 `json:"not_after"`
+
+	// RenewedBindings Renewed bindings as "<Kind>/<name>", e.g. "RoleBinding/jit-<requestId>-production".
+	RenewedBindings []string `json:"renewed_bindings"`
+	RequestId       string   `json:"request_id"`
+
+	// RoleBindingName RoleBinding name (`jit-{requestId}-{namespace}`), when a RoleBinding was renewed.
+	RoleBindingName *string                       `json:"role_binding_name,omitempty"`
+	Status          JITRequestRenewResponseStatus `json:"status"`
+}
+
+// JITRequestRenewResponseStatus defines model for JITRequestRenewResponse.Status.
+type JITRequestRenewResponseStatus string
+
+// JITRequestSignRequest JIT permission request to sign. Fields are trusted as provided by
+// the authenticated caller (`source` is the caller's
+// `azp`, taken as-is, not read from the caller's token) and then
+// validated against the datastore: the cluster must exist and be
+// running, and `TenantUser{tenantId, userId}` must exist.
+type JITRequestSignRequest struct {
+	// ClusterId Target cluster identifier (entity ID or snowflake base36 ID). Optional — the URL path value is authoritative and a conflicting payload value is rejected.
+	ClusterId *string `json:"clusterId,omitempty"`
+
+	// ClusterRole ClusterRole to grant. With `namespace` it creates a RoleBinding
+	// to the ClusterRole in that namespace; without `namespace` it
+	// creates a ClusterRoleBinding. At least one of role or clusterRole
+	// is required.
+	ClusterRole *string `json:"clusterRole,omitempty"`
+
+	// Namespace Namespace of the RoleBinding and of the service account subject.
+	// Required when `role` is set. With `clusterRole` alone it selects
+	// a RoleBinding to the ClusterRole in that namespace; omit it
+	// (with `clusterRole` only) to create a ClusterRoleBinding instead.
+	Namespace *string `json:"namespace,omitempty"`
+
+	// RequestId Client-chosen unique request ID. Generated by the server when omitted; returned as request_id and embedded in the signed token.
+	RequestId *string `json:"requestId,omitempty"`
+
+	// Role (Namespaced) Role granted via a RoleBinding in `namespace`. Requires `namespace`. At least one of role or clusterRole is required.
+	Role *string `json:"role,omitempty"`
+
+	// ServiceAccount ServiceAccount that receives the permission, in required "{namespace}/{serviceAccountName}" format. Other formats are rejected. The namespace part becomes the subject namespace on the created binding(s); the separate `namespace` field (when set) scopes the RoleBinding itself.
+	ServiceAccount string `json:"serviceAccount"`
+
+	// Source Requesting client application (`azp` claim), trusted as provided in the payload.
+	Source string `json:"source"`
+
+	// TenantId Tenant/workspace identifier. Validated via TenantUser lookup together with userId.
+	TenantId string `json:"tenantId"`
+
+	// UserId User identifier used for the TenantUser{tenantId, userId} lookup.
+	UserId string `json:"userId"`
+	union  json.RawMessage
+}
+
+// JITRequestSignRequest0 defines model for .
+type JITRequestSignRequest0 = interface{}
+
+// JITRequestSignRequest1 defines model for .
+type JITRequestSignRequest1 = interface{}
+
+// JITRequestSignResponse defines model for JITRequestSignResponse.
+type JITRequestSignResponse struct {
+	// ExpiresAt When the signed token expires (10 minutes after issue).
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// JitRequestToken Signed JIT request token (issuer `kubehubjit`).
+	// This is NOT an authentication token and must never be used as
+	// one; pass it to the approve API, and to the renew API to extend
+	// an approved grant. It expires 10 minutes after issue.
+	JitRequestToken string `json:"jit_request_token"`
+
+	// RequestId Request ID embedded in the token; also used to reconstruct the RoleBinding/ClusterRoleBinding names at renew time.
+	RequestId string `json:"request_id"`
+}
+
+// JITRequestStatusResponse defines model for JITRequestStatusResponse.
+type JITRequestStatusResponse struct {
+	// Approved True only when a JIT binding exists, its signedRenewInfo verifies, and now is still before notAfter and inside the signed renewal window.
+	Approved bool `json:"approved"`
+
+	// Approver User ID (sub) of the approving user recorded in the signed renew info, when present.
+	Approver *string `json:"approver,omitempty"`
+
+	// ClusterId Cluster snowflake ID (base36) resolved from the URL.
+	ClusterId string `json:"cluster_id"`
+
+	// MaxRenew Number of renewals allowed after the initial grant, decoded from the signed renew info. Present only when a binding was found.
+	MaxRenew *int64 `json:"maxRenew,omitempty"`
+
+	// NotAfter Unix timestamp (seconds) from the binding's `jit.kubehub.io/notAfter` annotation. Present only when a binding was found.
+	NotAfter  *int64 `json:"notAfter,omitempty"`
+	RequestId string `json:"request_id"`
+
+	// ValidFor Per-approval validity window in seconds, decoded from the signed renew info. Present only when a binding was found.
+	ValidFor *int64 `json:"validFor,omitempty"`
+}
+
 // KubeconfigResponse defines model for KubeconfigResponse.
 type KubeconfigResponse struct {
 	// Kubeconfig Base64 encoded kubeconfig
@@ -170,7 +520,7 @@ type KubeconfigResponse struct {
 
 // ManagedControllerProfile defines model for ManagedControllerProfile.
 type ManagedControllerProfile struct {
-	// EnabledControllers Managed controllers enabled for the cluster; always includes clustersettings, which cannot be disabled
+	// EnabledControllers Managed controllers enabled for the cluster; accepted values are clustersettings (always included, cannot be disabled), cnpg, agent-sandbox, fluxcd and valkey
 	EnabledControllers *[]string `json:"enabledControllers,omitempty"`
 }
 
@@ -262,6 +612,31 @@ type NodeStatus struct {
 	Ready *bool `json:"ready,omitempty"`
 }
 
+// OpenIDIssuer defines model for OpenIDIssuer.
+type OpenIDIssuer struct {
+	AudienceMatchPolicy *OpenIDIssuerAudienceMatchPolicy `json:"audienceMatchPolicy,omitempty"`
+	Audiences           []string                         `json:"audiences"`
+
+	// CertificateAuthority PEM-encoded issuer CA certificate(s).
+	CertificateAuthority *string `json:"certificateAuthority,omitempty"`
+	DiscoveryURL         *string `json:"discoveryURL,omitempty"`
+	Url                  string  `json:"url"`
+}
+
+// OpenIDIssuerAudienceMatchPolicy defines model for OpenIDIssuer.AudienceMatchPolicy.
+type OpenIDIssuerAudienceMatchPolicy string
+
+// OpenIDProvider defines model for OpenIDProvider.
+type OpenIDProvider struct {
+	ClaimMappings        ClaimMappings                   `json:"claimMappings"`
+	ClaimValidationRules *[]AuthenticationExpressionRule `json:"claimValidationRules,omitempty"`
+	Issuer               OpenIDIssuer                    `json:"issuer"`
+
+	// Name Stable provider identifier. A provider with the same name replaces the legacy CRD entry during migration.
+	Name                string                          `json:"name"`
+	UserValidationRules *[]AuthenticationExpressionRule `json:"userValidationRules,omitempty"`
+}
+
 // OperationError defines model for OperationError.
 type OperationError struct {
 	// Code Error code
@@ -287,6 +662,76 @@ type OperationStatus struct {
 	// StepName Current step within the operation
 	StepName *string `json:"stepName,omitempty"`
 }
+
+// PersonalAccessTokenCreateRequest defines model for PersonalAccessTokenCreateRequest.
+type PersonalAccessTokenCreateRequest struct {
+	// ExpiresAt Optional expiration timestamp. Omit for a token that remains valid until revoked.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+
+	// Name User-chosen label for this token.
+	Name string `json:"name"`
+
+	// Permissions Requested token capabilities. Omit to grant all currently supported PAT permissions. Explicit values restrict the token to matching routes.
+	Permissions *[]PersonalAccessTokenPermission `json:"permissions,omitempty"`
+}
+
+// PersonalAccessTokenCreateResponse defines model for PersonalAccessTokenCreateResponse.
+type PersonalAccessTokenCreateResponse struct {
+	CreatedAt   *time.Time                       `json:"createdAt,omitempty"`
+	ExpiresAt   *time.Time                       `json:"expiresAt,omitempty"`
+	Id          *string                          `json:"id,omitempty"`
+	Name        *string                          `json:"name,omitempty"`
+	Permissions *[]PersonalAccessTokenPermission `json:"permissions,omitempty"`
+	Token       *string                          `json:"token,omitempty"`
+	TokenType   *string                          `json:"token_type,omitempty"`
+}
+
+// PersonalAccessTokenInfo defines model for PersonalAccessTokenInfo.
+type PersonalAccessTokenInfo struct {
+	CreatedAt *time.Time `json:"createdAt,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+
+	// Id Public token ID; it cannot be used as the token secret.
+	Id          *string                          `json:"id,omitempty"`
+	Name        *string                          `json:"name,omitempty"`
+	Permissions *[]PersonalAccessTokenPermission `json:"permissions,omitempty"`
+	RevokedAt   *time.Time                       `json:"revokedAt,omitempty"`
+}
+
+// PersonalAccessTokenPermission defines model for PersonalAccessTokenPermission.
+type PersonalAccessTokenPermission string
+
+// RBACRoleBinding defines model for RBACRoleBinding.
+type RBACRoleBinding struct {
+	// Name Logical binding name. Use a new name to change roleRef because Kubernetes makes roleRef immutable.
+	Name string `json:"name"`
+
+	// Namespace Omit to create a ClusterRoleBinding; set to create a RoleBinding.
+	Namespace *string       `json:"namespace,omitempty"`
+	RoleRef   RBACRoleRef   `json:"roleRef"`
+	Subjects  []RBACSubject `json:"subjects"`
+}
+
+// RBACRoleRef defines model for RBACRoleRef.
+type RBACRoleRef struct {
+	Kind RBACRoleRefKind `json:"kind"`
+	Name string          `json:"name"`
+}
+
+// RBACRoleRefKind defines model for RBACRoleRef.Kind.
+type RBACRoleRefKind string
+
+// RBACSubject defines model for RBACSubject.
+type RBACSubject struct {
+	Kind RBACSubjectKind `json:"kind"`
+	Name string          `json:"name"`
+
+	// Namespace Required only for ServiceAccount subjects.
+	Namespace *string `json:"namespace,omitempty"`
+}
+
+// RBACSubjectKind defines model for RBACSubject.Kind.
+type RBACSubjectKind string
 
 // StorageBackend Storage backend provider
 type StorageBackend string
@@ -338,6 +783,219 @@ type UpdateNodeJSONRequestBody = Node
 
 // UpdateClusterJSONRequestBody defines body for UpdateCluster for application/json ContentType.
 type UpdateClusterJSONRequestBody = ClusterRequest
+
+// SignJITRequestJSONRequestBody defines body for SignJITRequest for application/json ContentType.
+type SignJITRequestJSONRequestBody = JITRequestSignRequest
+
+// ApproveJITRequestJSONRequestBody defines body for ApproveJITRequest for application/json ContentType.
+type ApproveJITRequestJSONRequestBody = JITRequestApproveRequest
+
+// RenewJITRequestJSONRequestBody defines body for RenewJITRequest for application/json ContentType.
+type RenewJITRequestJSONRequestBody = JITRequestRenewRequest
+
+// CreatePersonalAccessTokenJSONRequestBody defines body for CreatePersonalAccessToken for application/json ContentType.
+type CreatePersonalAccessTokenJSONRequestBody = PersonalAccessTokenCreateRequest
+
+// AsJITRequestSignRequest0 returns the union data inside the JITRequestSignRequest as a JITRequestSignRequest0
+func (t JITRequestSignRequest) AsJITRequestSignRequest0() (JITRequestSignRequest0, error) {
+	var body JITRequestSignRequest0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromJITRequestSignRequest0 overwrites any union data inside the JITRequestSignRequest as the provided JITRequestSignRequest0
+func (t *JITRequestSignRequest) FromJITRequestSignRequest0(v JITRequestSignRequest0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeJITRequestSignRequest0 performs a merge with any union data inside the JITRequestSignRequest, using the provided JITRequestSignRequest0
+func (t *JITRequestSignRequest) MergeJITRequestSignRequest0(v JITRequestSignRequest0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsJITRequestSignRequest1 returns the union data inside the JITRequestSignRequest as a JITRequestSignRequest1
+func (t JITRequestSignRequest) AsJITRequestSignRequest1() (JITRequestSignRequest1, error) {
+	var body JITRequestSignRequest1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromJITRequestSignRequest1 overwrites any union data inside the JITRequestSignRequest as the provided JITRequestSignRequest1
+func (t *JITRequestSignRequest) FromJITRequestSignRequest1(v JITRequestSignRequest1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeJITRequestSignRequest1 performs a merge with any union data inside the JITRequestSignRequest, using the provided JITRequestSignRequest1
+func (t *JITRequestSignRequest) MergeJITRequestSignRequest1(v JITRequestSignRequest1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t JITRequestSignRequest) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	object := make(map[string]json.RawMessage)
+	if t.union != nil {
+		err = json.Unmarshal(b, &object)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if t.ClusterId != nil {
+		object["clusterId"], err = json.Marshal(t.ClusterId)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'clusterId': %w", err)
+		}
+	}
+
+	if t.ClusterRole != nil {
+		object["clusterRole"], err = json.Marshal(t.ClusterRole)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'clusterRole': %w", err)
+		}
+	}
+
+	if t.Namespace != nil {
+		object["namespace"], err = json.Marshal(t.Namespace)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'namespace': %w", err)
+		}
+	}
+
+	if t.RequestId != nil {
+		object["requestId"], err = json.Marshal(t.RequestId)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'requestId': %w", err)
+		}
+	}
+
+	if t.Role != nil {
+		object["role"], err = json.Marshal(t.Role)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'role': %w", err)
+		}
+	}
+
+	object["serviceAccount"], err = json.Marshal(t.ServiceAccount)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'serviceAccount': %w", err)
+	}
+
+	object["source"], err = json.Marshal(t.Source)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'source': %w", err)
+	}
+
+	object["tenantId"], err = json.Marshal(t.TenantId)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'tenantId': %w", err)
+	}
+
+	object["userId"], err = json.Marshal(t.UserId)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'userId': %w", err)
+	}
+
+	b, err = json.Marshal(object)
+	return b, err
+}
+
+func (t *JITRequestSignRequest) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	if err != nil {
+		return err
+	}
+	object := make(map[string]json.RawMessage)
+	err = json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["clusterId"]; found {
+		err = json.Unmarshal(raw, &t.ClusterId)
+		if err != nil {
+			return fmt.Errorf("error reading 'clusterId': %w", err)
+		}
+	}
+
+	if raw, found := object["clusterRole"]; found {
+		err = json.Unmarshal(raw, &t.ClusterRole)
+		if err != nil {
+			return fmt.Errorf("error reading 'clusterRole': %w", err)
+		}
+	}
+
+	if raw, found := object["namespace"]; found {
+		err = json.Unmarshal(raw, &t.Namespace)
+		if err != nil {
+			return fmt.Errorf("error reading 'namespace': %w", err)
+		}
+	}
+
+	if raw, found := object["requestId"]; found {
+		err = json.Unmarshal(raw, &t.RequestId)
+		if err != nil {
+			return fmt.Errorf("error reading 'requestId': %w", err)
+		}
+	}
+
+	if raw, found := object["role"]; found {
+		err = json.Unmarshal(raw, &t.Role)
+		if err != nil {
+			return fmt.Errorf("error reading 'role': %w", err)
+		}
+	}
+
+	if raw, found := object["serviceAccount"]; found {
+		err = json.Unmarshal(raw, &t.ServiceAccount)
+		if err != nil {
+			return fmt.Errorf("error reading 'serviceAccount': %w", err)
+		}
+	}
+
+	if raw, found := object["source"]; found {
+		err = json.Unmarshal(raw, &t.Source)
+		if err != nil {
+			return fmt.Errorf("error reading 'source': %w", err)
+		}
+	}
+
+	if raw, found := object["tenantId"]; found {
+		err = json.Unmarshal(raw, &t.TenantId)
+		if err != nil {
+			return fmt.Errorf("error reading 'tenantId': %w", err)
+		}
+	}
+
+	if raw, found := object["userId"]; found {
+		err = json.Unmarshal(raw, &t.UserId)
+		if err != nil {
+			return fmt.Errorf("error reading 'userId': %w", err)
+		}
+	}
+
+	return err
+}
 
 // RequestEditorFn  is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -442,6 +1100,9 @@ type ClientInterface interface {
 	// BootstrapNode request
 	BootstrapNode(ctx context.Context, cluster string, node string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// NodeReconcileToken request
+	NodeReconcileToken(ctx context.Context, cluster string, node string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DeleteCluster request
 	DeleteCluster(ctx context.Context, name string, params *DeleteClusterParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -456,11 +1117,40 @@ type ClientInterface interface {
 	// DownloadKubeconfig request
 	DownloadKubeconfig(ctx context.Context, name string, params *DownloadKubeconfigParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SignJITRequestWithBody request with any body
+	SignJITRequestWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SignJITRequest(ctx context.Context, name string, body SignJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveJITRequestWithBody request with any body
+	ApproveJITRequestWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ApproveJITRequest(ctx context.Context, name string, body ApproveJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenewJITRequestWithBody request with any body
+	RenewJITRequestWithBody(ctx context.Context, name string, requestId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	RenewJITRequest(ctx context.Context, name string, requestId string, body RenewJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StatusJITRequest request
+	StatusJITRequest(ctx context.Context, name string, requestId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// NodeJoinToken request
 	NodeJoinToken(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetMetadata request
 	GetMetadata(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListPersonalAccessTokens request
+	ListPersonalAccessTokens(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreatePersonalAccessTokenWithBody request with any body
+	CreatePersonalAccessTokenWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CreatePersonalAccessToken(ctx context.Context, body CreatePersonalAccessTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokePersonalAccessToken request
+	RevokePersonalAccessToken(ctx context.Context, tokenID string, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 func (c *Client) ListClusters(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -595,6 +1285,18 @@ func (c *Client) BootstrapNode(ctx context.Context, cluster string, node string,
 	return c.Client.Do(req)
 }
 
+func (c *Client) NodeReconcileToken(ctx context.Context, cluster string, node string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewNodeReconcileTokenRequest(c.Server, cluster, node)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) DeleteCluster(ctx context.Context, name string, params *DeleteClusterParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteClusterRequest(c.Server, name, params)
 	if err != nil {
@@ -655,6 +1357,90 @@ func (c *Client) DownloadKubeconfig(ctx context.Context, name string, params *Do
 	return c.Client.Do(req)
 }
 
+func (c *Client) SignJITRequestWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSignJITRequestRequestWithBody(c.Server, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SignJITRequest(ctx context.Context, name string, body SignJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSignJITRequestRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ApproveJITRequestWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveJITRequestRequestWithBody(c.Server, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ApproveJITRequest(ctx context.Context, name string, body ApproveJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveJITRequestRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RenewJITRequestWithBody(ctx context.Context, name string, requestId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenewJITRequestRequestWithBody(c.Server, name, requestId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RenewJITRequest(ctx context.Context, name string, requestId string, body RenewJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenewJITRequestRequest(c.Server, name, requestId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) StatusJITRequest(ctx context.Context, name string, requestId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStatusJITRequestRequest(c.Server, name, requestId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) NodeJoinToken(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewNodeJoinTokenRequest(c.Server, name)
 	if err != nil {
@@ -669,6 +1455,54 @@ func (c *Client) NodeJoinToken(ctx context.Context, name string, reqEditors ...R
 
 func (c *Client) GetMetadata(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMetadataRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListPersonalAccessTokens(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPersonalAccessTokensRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreatePersonalAccessTokenWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreatePersonalAccessTokenRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreatePersonalAccessToken(ctx context.Context, body CreatePersonalAccessTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreatePersonalAccessTokenRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RevokePersonalAccessToken(ctx context.Context, tokenID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokePersonalAccessTokenRequest(c.Server, tokenID)
 	if err != nil {
 		return nil, err
 	}
@@ -1004,6 +1838,47 @@ func NewBootstrapNodeRequest(server string, cluster string, node string) (*http.
 	return req, nil
 }
 
+// NewNodeReconcileTokenRequest generates requests for NodeReconcileToken
+func NewNodeReconcileTokenRequest(server string, cluster string, node string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "cluster", cluster, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "node", node, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/clusters/%s/nodes/%s/nodeReconcileToken", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewDeleteClusterRequest generates requests for DeleteCluster
 func NewDeleteClusterRequest(server string, name string, params *DeleteClusterParams) (*http.Request, error) {
 	var err error
@@ -1220,6 +2095,195 @@ func NewDownloadKubeconfigRequest(server string, name string, params *DownloadKu
 	return req, nil
 }
 
+// NewSignJITRequestRequest calls the generic SignJITRequest builder with application/json body
+func NewSignJITRequestRequest(server string, name string, body SignJITRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSignJITRequestRequestWithBody(server, name, "application/json", bodyReader)
+}
+
+// NewSignJITRequestRequestWithBody generates requests for SignJITRequest with any type of body
+func NewSignJITRequestRequestWithBody(server string, name string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/clusters/%s/jitRequests", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewApproveJITRequestRequest calls the generic ApproveJITRequest builder with application/json body
+func NewApproveJITRequestRequest(server string, name string, body ApproveJITRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewApproveJITRequestRequestWithBody(server, name, "application/json", bodyReader)
+}
+
+// NewApproveJITRequestRequestWithBody generates requests for ApproveJITRequest with any type of body
+func NewApproveJITRequestRequestWithBody(server string, name string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/clusters/%s/jitRequests/approve", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRenewJITRequestRequest calls the generic RenewJITRequest builder with application/json body
+func NewRenewJITRequestRequest(server string, name string, requestId string, body RenewJITRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRenewJITRequestRequestWithBody(server, name, requestId, "application/json", bodyReader)
+}
+
+// NewRenewJITRequestRequestWithBody generates requests for RenewJITRequest with any type of body
+func NewRenewJITRequestRequestWithBody(server string, name string, requestId string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "requestId", requestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/clusters/%s/jitRequests/%s/renew", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewStatusJITRequestRequest generates requests for StatusJITRequest
+func NewStatusJITRequestRequest(server string, name string, requestId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "requestId", requestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/clusters/%s/jitRequests/%s/status", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewNodeJoinTokenRequest generates requests for NodeJoinToken
 func NewNodeJoinTokenRequest(server string, name string) (*http.Request, error) {
 	var err error
@@ -1274,6 +2338,107 @@ func NewGetMetadataRequest(server string) (*http.Request, error) {
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListPersonalAccessTokensRequest generates requests for ListPersonalAccessTokens
+func NewListPersonalAccessTokensRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/personalAccessTokens")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreatePersonalAccessTokenRequest calls the generic CreatePersonalAccessToken builder with application/json body
+func NewCreatePersonalAccessTokenRequest(server string, body CreatePersonalAccessTokenJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreatePersonalAccessTokenRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreatePersonalAccessTokenRequestWithBody generates requests for CreatePersonalAccessToken with any type of body
+func NewCreatePersonalAccessTokenRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/personalAccessTokens")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRevokePersonalAccessTokenRequest generates requests for RevokePersonalAccessToken
+func NewRevokePersonalAccessTokenRequest(server string, tokenID string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tokenID", tokenID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/personalAccessTokens/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1354,6 +2519,9 @@ type ClientWithResponsesInterface interface {
 	// BootstrapNodeWithResponse request
 	BootstrapNodeWithResponse(ctx context.Context, cluster string, node string, reqEditors ...RequestEditorFn) (*BootstrapNodeResponse, error)
 
+	// NodeReconcileTokenWithResponse request
+	NodeReconcileTokenWithResponse(ctx context.Context, cluster string, node string, reqEditors ...RequestEditorFn) (*NodeReconcileTokenResponse, error)
+
 	// DeleteClusterWithResponse request
 	DeleteClusterWithResponse(ctx context.Context, name string, params *DeleteClusterParams, reqEditors ...RequestEditorFn) (*DeleteClusterResponse, error)
 
@@ -1368,11 +2536,40 @@ type ClientWithResponsesInterface interface {
 	// DownloadKubeconfigWithResponse request
 	DownloadKubeconfigWithResponse(ctx context.Context, name string, params *DownloadKubeconfigParams, reqEditors ...RequestEditorFn) (*DownloadKubeconfigResponse, error)
 
+	// SignJITRequestWithBodyWithResponse request with any body
+	SignJITRequestWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SignJITRequestResponse, error)
+
+	SignJITRequestWithResponse(ctx context.Context, name string, body SignJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*SignJITRequestResponse, error)
+
+	// ApproveJITRequestWithBodyWithResponse request with any body
+	ApproveJITRequestWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveJITRequestResponse, error)
+
+	ApproveJITRequestWithResponse(ctx context.Context, name string, body ApproveJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveJITRequestResponse, error)
+
+	// RenewJITRequestWithBodyWithResponse request with any body
+	RenewJITRequestWithBodyWithResponse(ctx context.Context, name string, requestId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewJITRequestResponse, error)
+
+	RenewJITRequestWithResponse(ctx context.Context, name string, requestId string, body RenewJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewJITRequestResponse, error)
+
+	// StatusJITRequestWithResponse request
+	StatusJITRequestWithResponse(ctx context.Context, name string, requestId string, reqEditors ...RequestEditorFn) (*StatusJITRequestResponse, error)
+
 	// NodeJoinTokenWithResponse request
 	NodeJoinTokenWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*NodeJoinTokenResponse, error)
 
 	// GetMetadataWithResponse request
 	GetMetadataWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMetadataResponse, error)
+
+	// ListPersonalAccessTokensWithResponse request
+	ListPersonalAccessTokensWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListPersonalAccessTokensResponse, error)
+
+	// CreatePersonalAccessTokenWithBodyWithResponse request with any body
+	CreatePersonalAccessTokenWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePersonalAccessTokenResponse, error)
+
+	CreatePersonalAccessTokenWithResponse(ctx context.Context, body CreatePersonalAccessTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePersonalAccessTokenResponse, error)
+
+	// RevokePersonalAccessTokenWithResponse request
+	RevokePersonalAccessTokenWithResponse(ctx context.Context, tokenID string, reqEditors ...RequestEditorFn) (*RevokePersonalAccessTokenResponse, error)
 }
 
 type ListClustersResponse struct {
@@ -1614,6 +2811,41 @@ func (r BootstrapNodeResponse) ContentType() string {
 	return ""
 }
 
+type NodeReconcileTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *struct {
+		ExpiresIn          *int    `json:"expires_in,omitempty"`
+		NodeReconcileToken *string `json:"nodeReconcileToken,omitempty"`
+		Scope              *string `json:"scope,omitempty"`
+		TokenType          *string `json:"token_type,omitempty"`
+	}
+}
+
+// Status returns HTTPResponse.Status
+func (r NodeReconcileTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r NodeReconcileTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r NodeReconcileTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DeleteClusterResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1733,6 +2965,126 @@ func (r DownloadKubeconfigResponse) ContentType() string {
 	return ""
 }
 
+type SignJITRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *JITRequestSignResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r SignJITRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SignJITRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SignJITRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveJITRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *JITRequestApproveResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveJITRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveJITRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveJITRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RenewJITRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *JITRequestRenewResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r RenewJITRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RenewJITRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RenewJITRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type StatusJITRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *JITRequestStatusResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r StatusJITRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StatusJITRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StatusJITRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type NodeJoinTokenResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1792,6 +3144,95 @@ func (r GetMetadataResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetMetadataResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListPersonalAccessTokensResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]PersonalAccessTokenInfo
+}
+
+// Status returns HTTPResponse.Status
+func (r ListPersonalAccessTokensResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPersonalAccessTokensResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListPersonalAccessTokensResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreatePersonalAccessTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *PersonalAccessTokenCreateResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r CreatePersonalAccessTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreatePersonalAccessTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreatePersonalAccessTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokePersonalAccessTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokePersonalAccessTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokePersonalAccessTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokePersonalAccessTokenResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -1894,6 +3335,15 @@ func (c *ClientWithResponses) BootstrapNodeWithResponse(ctx context.Context, clu
 	return ParseBootstrapNodeResponse(rsp)
 }
 
+// NodeReconcileTokenWithResponse request returning *NodeReconcileTokenResponse
+func (c *ClientWithResponses) NodeReconcileTokenWithResponse(ctx context.Context, cluster string, node string, reqEditors ...RequestEditorFn) (*NodeReconcileTokenResponse, error) {
+	rsp, err := c.NodeReconcileToken(ctx, cluster, node, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseNodeReconcileTokenResponse(rsp)
+}
+
 // DeleteClusterWithResponse request returning *DeleteClusterResponse
 func (c *ClientWithResponses) DeleteClusterWithResponse(ctx context.Context, name string, params *DeleteClusterParams, reqEditors ...RequestEditorFn) (*DeleteClusterResponse, error) {
 	rsp, err := c.DeleteCluster(ctx, name, params, reqEditors...)
@@ -1938,6 +3388,66 @@ func (c *ClientWithResponses) DownloadKubeconfigWithResponse(ctx context.Context
 	return ParseDownloadKubeconfigResponse(rsp)
 }
 
+// SignJITRequestWithBodyWithResponse request with arbitrary body returning *SignJITRequestResponse
+func (c *ClientWithResponses) SignJITRequestWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SignJITRequestResponse, error) {
+	rsp, err := c.SignJITRequestWithBody(ctx, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSignJITRequestResponse(rsp)
+}
+
+func (c *ClientWithResponses) SignJITRequestWithResponse(ctx context.Context, name string, body SignJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*SignJITRequestResponse, error) {
+	rsp, err := c.SignJITRequest(ctx, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSignJITRequestResponse(rsp)
+}
+
+// ApproveJITRequestWithBodyWithResponse request with arbitrary body returning *ApproveJITRequestResponse
+func (c *ClientWithResponses) ApproveJITRequestWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveJITRequestResponse, error) {
+	rsp, err := c.ApproveJITRequestWithBody(ctx, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveJITRequestResponse(rsp)
+}
+
+func (c *ClientWithResponses) ApproveJITRequestWithResponse(ctx context.Context, name string, body ApproveJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveJITRequestResponse, error) {
+	rsp, err := c.ApproveJITRequest(ctx, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveJITRequestResponse(rsp)
+}
+
+// RenewJITRequestWithBodyWithResponse request with arbitrary body returning *RenewJITRequestResponse
+func (c *ClientWithResponses) RenewJITRequestWithBodyWithResponse(ctx context.Context, name string, requestId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewJITRequestResponse, error) {
+	rsp, err := c.RenewJITRequestWithBody(ctx, name, requestId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenewJITRequestResponse(rsp)
+}
+
+func (c *ClientWithResponses) RenewJITRequestWithResponse(ctx context.Context, name string, requestId string, body RenewJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewJITRequestResponse, error) {
+	rsp, err := c.RenewJITRequest(ctx, name, requestId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenewJITRequestResponse(rsp)
+}
+
+// StatusJITRequestWithResponse request returning *StatusJITRequestResponse
+func (c *ClientWithResponses) StatusJITRequestWithResponse(ctx context.Context, name string, requestId string, reqEditors ...RequestEditorFn) (*StatusJITRequestResponse, error) {
+	rsp, err := c.StatusJITRequest(ctx, name, requestId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStatusJITRequestResponse(rsp)
+}
+
 // NodeJoinTokenWithResponse request returning *NodeJoinTokenResponse
 func (c *ClientWithResponses) NodeJoinTokenWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*NodeJoinTokenResponse, error) {
 	rsp, err := c.NodeJoinToken(ctx, name, reqEditors...)
@@ -1954,6 +3464,41 @@ func (c *ClientWithResponses) GetMetadataWithResponse(ctx context.Context, reqEd
 		return nil, err
 	}
 	return ParseGetMetadataResponse(rsp)
+}
+
+// ListPersonalAccessTokensWithResponse request returning *ListPersonalAccessTokensResponse
+func (c *ClientWithResponses) ListPersonalAccessTokensWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListPersonalAccessTokensResponse, error) {
+	rsp, err := c.ListPersonalAccessTokens(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListPersonalAccessTokensResponse(rsp)
+}
+
+// CreatePersonalAccessTokenWithBodyWithResponse request with arbitrary body returning *CreatePersonalAccessTokenResponse
+func (c *ClientWithResponses) CreatePersonalAccessTokenWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePersonalAccessTokenResponse, error) {
+	rsp, err := c.CreatePersonalAccessTokenWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreatePersonalAccessTokenResponse(rsp)
+}
+
+func (c *ClientWithResponses) CreatePersonalAccessTokenWithResponse(ctx context.Context, body CreatePersonalAccessTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePersonalAccessTokenResponse, error) {
+	rsp, err := c.CreatePersonalAccessToken(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreatePersonalAccessTokenResponse(rsp)
+}
+
+// RevokePersonalAccessTokenWithResponse request returning *RevokePersonalAccessTokenResponse
+func (c *ClientWithResponses) RevokePersonalAccessTokenWithResponse(ctx context.Context, tokenID string, reqEditors ...RequestEditorFn) (*RevokePersonalAccessTokenResponse, error) {
+	rsp, err := c.RevokePersonalAccessToken(ctx, tokenID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokePersonalAccessTokenResponse(rsp)
 }
 
 // ParseListClustersResponse parses an HTTP response from a ListClustersWithResponse call
@@ -2154,6 +3699,37 @@ func ParseBootstrapNodeResponse(rsp *http.Response) (*BootstrapNodeResponse, err
 	return response, nil
 }
 
+// ParseNodeReconcileTokenResponse parses an HTTP response from a NodeReconcileTokenWithResponse call
+func ParseNodeReconcileTokenResponse(rsp *http.Response) (*NodeReconcileTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &NodeReconcileTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			ExpiresIn          *int    `json:"expires_in,omitempty"`
+			NodeReconcileToken *string `json:"nodeReconcileToken,omitempty"`
+			Scope              *string `json:"scope,omitempty"`
+			TokenType          *string `json:"token_type,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteClusterResponse parses an HTTP response from a DeleteClusterWithResponse call
 func ParseDeleteClusterResponse(rsp *http.Response) (*DeleteClusterResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2248,6 +3824,110 @@ func ParseDownloadKubeconfigResponse(rsp *http.Response) (*DownloadKubeconfigRes
 	return response, nil
 }
 
+// ParseSignJITRequestResponse parses an HTTP response from a SignJITRequestWithResponse call
+func ParseSignJITRequestResponse(rsp *http.Response) (*SignJITRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SignJITRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest JITRequestSignResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveJITRequestResponse parses an HTTP response from a ApproveJITRequestWithResponse call
+func ParseApproveJITRequestResponse(rsp *http.Response) (*ApproveJITRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveJITRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest JITRequestApproveResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRenewJITRequestResponse parses an HTTP response from a RenewJITRequestWithResponse call
+func ParseRenewJITRequestResponse(rsp *http.Response) (*RenewJITRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RenewJITRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest JITRequestRenewResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseStatusJITRequestResponse parses an HTTP response from a StatusJITRequestWithResponse call
+func ParseStatusJITRequestResponse(rsp *http.Response) (*StatusJITRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StatusJITRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest JITRequestStatusResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseNodeJoinTokenResponse parses an HTTP response from a NodeJoinTokenWithResponse call
 func ParseNodeJoinTokenResponse(rsp *http.Response) (*NodeJoinTokenResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2300,6 +3980,74 @@ func ParseGetMetadataResponse(rsp *http.Response) (*GetMetadataResponse, error) 
 		}
 		response.JSON200 = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseListPersonalAccessTokensResponse parses an HTTP response from a ListPersonalAccessTokensWithResponse call
+func ParseListPersonalAccessTokensResponse(rsp *http.Response) (*ListPersonalAccessTokensResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListPersonalAccessTokensResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []PersonalAccessTokenInfo
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreatePersonalAccessTokenResponse parses an HTTP response from a CreatePersonalAccessTokenWithResponse call
+func ParseCreatePersonalAccessTokenResponse(rsp *http.Response) (*CreatePersonalAccessTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreatePersonalAccessTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest PersonalAccessTokenCreateResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokePersonalAccessTokenResponse parses an HTTP response from a RevokePersonalAccessTokenWithResponse call
+func ParseRevokePersonalAccessTokenResponse(rsp *http.Response) (*RevokePersonalAccessTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokePersonalAccessTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
 	}
 
 	return response, nil
