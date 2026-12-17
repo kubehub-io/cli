@@ -211,3 +211,14 @@ func TestCrictlConfigTemplateWithCRIEndpointOverride(t *testing.T) {
 	require.Contains(t, string(rendered), "runtime-endpoint: unix:///var/run/crio/crio.sock")
 	require.Contains(t, string(rendered), "image-endpoint: unix:///var/run/crio/crio.sock")
 }
+
+func TestIsPackageManagerLockError(t *testing.T) {
+	lockErr := fmt.Errorf("install open-iscsi: apt-get install: exit status 100: E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 976 (apt-get)\nE: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?")
+	require.True(t, isPackageManagerLockError(lockErr))
+
+	require.True(t, isPackageManagerLockError(fmt.Errorf("E: Could not get lock /var/lib/apt/lists/lock")))
+	require.True(t, isPackageManagerLockError(fmt.Errorf("Unable to acquire the dpkg frontend lock")))
+	require.False(t, isPackageManagerLockError(nil))
+	require.False(t, isPackageManagerLockError(fmt.Errorf("install open-iscsi: package not found")))
+	require.False(t, isPackageManagerLockError(fmt.Errorf("block devices unavailable")))
+}
