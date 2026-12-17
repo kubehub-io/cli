@@ -1189,6 +1189,27 @@ func ensureContainerd() error {
 	return nil
 }
 
+// Package-manager lock contention (e.g. apt-daily/unattended-upgrades
+// holding the dpkg frontend lock on a freshly booted host) is transient:
+// iscsiadm installation retries refresh+install while the error looks
+// like a lock conflict. Variables so tests can poll fast.
+var (
+	iscsiInstallMaxAttempts   = 36
+	iscsiInstallRetryInterval = 5 * time.Second
+)
+
+func isPackageManagerLockError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "could not get lock") ||
+		strings.Contains(msg, "unable to acquire") ||
+		strings.Contains(msg, "dpkg frontend lock") ||
+		strings.Contains(msg, "lock-frontend") ||
+		strings.Contains(msg, "held by process")
+}
+
 func installIscsiadm() error {
 	slog.Info("--- Installing iscsiadm ---")
 
@@ -1204,18 +1225,31 @@ func installIscsiadm() error {
 
 	slog.Info(fmt.Sprintf("Detected package manager: %s", mgr.Name()))
 
-	if err := refreshPackageIndex(context.Background(), mgr); err != nil {
-		return err
-	}
-
 	pkgName := "open-iscsi"
 	switch mgr.Name() {
 	case "dnf", "yum", "rpm":
 		pkgName = "iscsi-initiator-utils"
 	}
 
-	if _, err := mgr.Install(context.Background(), snack.Targets(pkgName), snackOptions(snack.WithAssumeYes())...); err != nil {
-		return fmt.Errorf("install %s: %w", pkgName, err)
+	for attempt := 1; ; attempt++ {
+		if err := refreshPackageIndex(context.Background(), mgr); err != nil {
+			if !isPackageManagerLockError(err) || attempt >= iscsiInstallMaxAttempts {
+				return err
+			}
+			slog.Warn(fmt.Sprintf("package manager lock held while refreshing %s index (attempt %d/%d), retrying in %s: %v", mgr.Name(), attempt, iscsiInstallMaxAttempts, iscsiInstallRetryInterval, err))
+			time.Sleep(iscsiInstallRetryInterval)
+			continue
+		}
+
+		if _, err := mgr.Install(context.Background(), snack.Targets(pkgName), snackOptions(snack.WithAssumeYes())...); err != nil {
+			if !isPackageManagerLockError(err) || attempt >= iscsiInstallMaxAttempts {
+				return fmt.Errorf("install %s: %w", pkgName, err)
+			}
+			slog.Warn(fmt.Sprintf("package manager lock held while installing %s (attempt %d/%d), retrying in %s: %v", pkgName, attempt, iscsiInstallMaxAttempts, iscsiInstallRetryInterval, err))
+			time.Sleep(iscsiInstallRetryInterval)
+			continue
+		}
+		break
 	}
 
 	slog.Info("iscsiadm installed successfully")
