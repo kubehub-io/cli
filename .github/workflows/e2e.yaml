@@ -213,6 +213,16 @@ jobs:
         run: |
           echo "Sleeping for 3 minutes"
           sleep 180
+      # Download the cluster CA with the PR-built kubehubcli and point
+      # kubectl at it for all runs below (no --insecure-skip-tls-verify).
+      - name: Download cluster CA
+        run: |
+          set -euo pipefail
+          kubehubcli cluster download-ca --cluster "$KUBEHUB_CLUSTER_NAME" --out /tmp/cluster-ca.crt --token "$Kubehub_TOKEN"
+          openssl x509 -in /tmp/cluster-ca.crt -noout -subject -issuer -dates
+        env:
+          Kubehub_TOKEN: ${{ secrets.Kubehub_TOKEN }}
+
       - name: Setup kubectl
         run: |
           ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
@@ -268,17 +278,17 @@ jobs:
         run: |
           echo "::add-mask::$ID_TOKEN"
           kubectl -v 6 --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
-            --insecure-skip-tls-verify=true apply -f .github/e2e/example_webserver.yaml
+            --certificate-authority=/tmp/cluster-ca.crt apply -f .github/e2e/example_webserver.yaml
           kubectl -v 6 --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
-            --insecure-skip-tls-verify=true get pods,deployments,services,hubhttproutes -n default
+            --certificate-authority=/tmp/cluster-ca.crt get pods,deployments,services,hubhttproutes -n default
           # Scenario: workload actually becomes ready on the joined node
           # (same step while the OIDC token is still fresh).
           kubectl --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
-            --insecure-skip-tls-verify=true rollout status deployment/samplewebapp -n default --timeout=300s
+            --certificate-authority=/tmp/cluster-ca.crt rollout status deployment/samplewebapp -n default --timeout=300s
           READY=""
           for _ in $(seq 1 30); do
             READY="$(kubectl --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
-              --insecure-skip-tls-verify=true get pods -n default -l app=samplewebapp \
+              --certificate-authority=/tmp/cluster-ca.crt get pods -n default -l app=samplewebapp \
               -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
             [ "$READY" = "True" ] && break
             sleep 10
@@ -286,7 +296,7 @@ jobs:
           if [ "$READY" != "True" ]; then
             echo "::error::samplewebapp pod did not become Ready (last state: ${READY:-unknown})"
             kubectl --server "$KUBEHUB_API_SERVER" --token "$ID_TOKEN" \
-              --insecure-skip-tls-verify=true get pods -n default -o wide
+              --certificate-authority=/tmp/cluster-ca.crt get pods -n default -o wide
             exit 1
           fi
           echo "samplewebapp rollout ready"
