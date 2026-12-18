@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -998,6 +1000,108 @@ func TestClusterDeleteNotFound(t *testing.T) {
 	}
 	if deleteCalls != 0 {
 		t.Errorf("DELETE calls = %d, want 0 when GET fails", deleteCalls)
+	}
+	if got := output.String(); got != "" {
+		t.Errorf("stdout = %q, want empty on error", got)
+	}
+}
+
+const testClusterCAPEM = "-----BEGIN CERTIFICATE-----\nMIIBdummytestcertificatecontent==\n-----END CERTIFICATE-----\n"
+
+func clusterCAServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/apis/v202611/clusters/demo/downloadca" {
+			t.Errorf("request = %s %s, want POST /apis/v202611/clusters/demo/downloadca", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
+			t.Errorf("Authorization = %q, want Bearer test-token", got)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"caCert": base64.StdEncoding.EncodeToString([]byte(testClusterCAPEM)),
+		})
+	}))
+}
+
+func TestClusterDownloadCAOutputsPEMToStdout(t *testing.T) {
+	server := clusterCAServer(t)
+	defer server.Close()
+
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"download-ca", "--cluster", "demo"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got := output.String(); got != testClusterCAPEM {
+		t.Errorf("stdout = %q, want PEM certificate", got)
+	}
+}
+
+func TestClusterDownloadCAJSONOutput(t *testing.T) {
+	server := clusterCAServer(t)
+	defer server.Close()
+
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"download-ca", "--cluster", "demo", "-o", "json"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(output.Bytes(), &doc); err != nil {
+		t.Fatalf("stdout does not parse as JSON: %v\n%s", err, output.String())
+	}
+	want := base64.StdEncoding.EncodeToString([]byte(testClusterCAPEM))
+	if doc["caCert"] != want {
+		t.Errorf("caCert = %v, want %q", doc["caCert"], want)
+	}
+}
+
+func TestClusterDownloadCAOutFile(t *testing.T) {
+	server := clusterCAServer(t)
+	defer server.Close()
+
+	outPath := filepath.Join(t.TempDir(), "nested", "ca.crt")
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"download-ca", "--cluster", "demo", "--out", outPath})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got := output.String(); got != "" {
+		t.Errorf("stdout = %q, want empty when --out is set", got)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read --out file: %v", err)
+	}
+	if string(data) != testClusterCAPEM {
+		t.Errorf("file content = %q, want PEM certificate", string(data))
+	}
+}
+
+func TestClusterDownloadCANotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"error":{"code":"NOT_FOUND","message":"cluster not found"}}`)
+	}))
+	defer server.Close()
+
+	cmd := clusterCmd(&kubehubcli.Config{Server: server.URL, Token: "test-token"})
+	cmd.SetArgs([]string{"download-ca", "--cluster", "missing"})
+	var output, errOutput bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&errOutput)
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), `download cluster CA "missing"`) {
+		t.Fatalf("Execute() error = %v, want download cluster CA error", err)
 	}
 	if got := output.String(); got != "" {
 		t.Errorf("stdout = %q, want empty on error", got)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,6 +167,7 @@ func clusterCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd.AddCommand(clusterCreateCmd(cfg))
 	cmd.AddCommand(clusterInfoCmd(cfg))
 	cmd.AddCommand(clusterDeleteCmd(cfg))
+	cmd.AddCommand(clusterDownloadCACmd(cfg))
 	cmd.AddCommand(clusterReconcileCmd(cfg))
 	return cmd
 }
@@ -627,6 +629,91 @@ func clusterDeleteCmd(cfg *kubehubcli.Config) *cobra.Command {
 		},
 	}
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
+	cmd.MarkFlagRequired("cluster")
+	addOutputFlag(cmd)
+	return cmd
+}
+
+func clusterDownloadCACmd(cfg *kubehubcli.Config) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "download-ca",
+		Short: "Download a cluster CA certificate",
+		Long: `Download a cluster CA certificate (ca.crt).
+
+By default the PEM certificate is written to stdout. Use --out to write
+it to a file instead. With -o json|yaml, stdout contains only the
+ClusterCAResponse document (caCert, base64-encoded PEM) as returned by
+the API; if --out is also set, the PEM is written to that file as well.`,
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			output, err := validatedOutputFormat()
+			if err != nil {
+				return err
+			}
+			cluster, _ := cmd.Flags().GetString("cluster")
+			if cluster == "" {
+				return fmt.Errorf("--cluster is required")
+			}
+			outPath, _ := cmd.Flags().GetString("out")
+
+			ctx := context.Background()
+
+			client, token, err := getAuthenticatedClient(ctx, cfg)
+			if err != nil {
+				return err
+			}
+
+			authHeader := withBearerToken(token)
+
+			resp, err := client.DownloadCA(ctx, cluster, authHeader)
+			if err != nil {
+				return fmt.Errorf("download cluster CA %q: %w", cluster, err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("download cluster CA %q: %s", cluster, v202611.ParseErrorResponse(resp))
+			}
+
+			var caResponse v202611.ClusterCAResponse
+			if err := json.NewDecoder(resp.Body).Decode(&caResponse); err != nil {
+				return fmt.Errorf("decode cluster CA response: %w", err)
+			}
+			if caResponse.CaCert == nil || strings.TrimSpace(*caResponse.CaCert) == "" {
+				return fmt.Errorf("download cluster CA %q: response missing caCert", cluster)
+			}
+			pem, err := base64.StdEncoding.DecodeString(*caResponse.CaCert)
+			if err != nil {
+				return fmt.Errorf("decode cluster CA certificate: %w", err)
+			}
+			if !bytes.HasPrefix(bytes.TrimSpace(pem), []byte("-----BEGIN CERTIFICATE-----")) {
+				return fmt.Errorf("download cluster CA %q: response is not a PEM certificate", cluster)
+			}
+
+			if outPath != "" {
+				if dir := filepath.Dir(outPath); dir != "." && dir != "" {
+					if err := os.MkdirAll(dir, 0755); err != nil {
+						return fmt.Errorf("create directory for CA file: %w", err)
+					}
+				}
+				if err := os.WriteFile(outPath, pem, 0644); err != nil {
+					return fmt.Errorf("write cluster CA file: %w", err)
+				}
+				slog.Info(fmt.Sprintf("Cluster CA certificate written to %s", outPath))
+			}
+
+			if outputIsStructured(output) {
+				return renderDocument(cmd, caResponse, output)
+			}
+			if outPath == "" {
+				_, err := cmd.OutOrStdout().Write(pem)
+				return err
+			}
+			return nil
+		},
+	}
+	cmd.Flags().String("cluster", "", "Cluster name (required)")
+	cmd.Flags().String("out", "", "Write the PEM certificate to this file instead of stdout")
 	cmd.MarkFlagRequired("cluster")
 	addOutputFlag(cmd)
 	return cmd

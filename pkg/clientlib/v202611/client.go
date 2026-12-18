@@ -21,30 +21,72 @@ const (
 	BearerAuthScopes bearerAuthContextKey = "BearerAuth.Scopes"
 )
 
-// Defines values for JITRequestApproveResponseStatus.
+// Defines values for ElevatedPermissionApproveResponseStatus.
 const (
-	Approved JITRequestApproveResponseStatus = "approved"
+	ElevatedPermissionApproveResponseStatusApproved ElevatedPermissionApproveResponseStatus = "approved"
 )
 
-// Valid indicates whether the value is a known member of the JITRequestApproveResponseStatus enum.
-func (e JITRequestApproveResponseStatus) Valid() bool {
+// Valid indicates whether the value is a known member of the ElevatedPermissionApproveResponseStatus enum.
+func (e ElevatedPermissionApproveResponseStatus) Valid() bool {
 	switch e {
-	case Approved:
+	case ElevatedPermissionApproveResponseStatusApproved:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for JITRequestRenewResponseStatus.
+// Defines values for ElevatedPermissionCreateResponseStatus.
 const (
-	Renewed JITRequestRenewResponseStatus = "renewed"
+	Pending ElevatedPermissionCreateResponseStatus = "pending"
 )
 
-// Valid indicates whether the value is a known member of the JITRequestRenewResponseStatus enum.
-func (e JITRequestRenewResponseStatus) Valid() bool {
+// Valid indicates whether the value is a known member of the ElevatedPermissionCreateResponseStatus enum.
+func (e ElevatedPermissionCreateResponseStatus) Valid() bool {
 	switch e {
-	case Renewed:
+	case Pending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ElevatedPermissionGrantBindingKind.
+const (
+	ClusterRoleBinding            ElevatedPermissionGrantBindingKind = "ClusterRoleBinding"
+	RoleBinding                   ElevatedPermissionGrantBindingKind = "RoleBinding"
+	RoleBindingClusterRoleBinding ElevatedPermissionGrantBindingKind = "RoleBinding+ClusterRoleBinding"
+)
+
+// Valid indicates whether the value is a known member of the ElevatedPermissionGrantBindingKind enum.
+func (e ElevatedPermissionGrantBindingKind) Valid() bool {
+	switch e {
+	case ClusterRoleBinding:
+		return true
+	case RoleBinding:
+		return true
+	case RoleBindingClusterRoleBinding:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ElevatedPermissionStatusResponseState.
+const (
+	ElevatedPermissionStatusResponseStateApproved ElevatedPermissionStatusResponseState = "approved"
+	ElevatedPermissionStatusResponseStateExpired  ElevatedPermissionStatusResponseState = "expired"
+	ElevatedPermissionStatusResponseStatePending  ElevatedPermissionStatusResponseState = "pending"
+)
+
+// Valid indicates whether the value is a known member of the ElevatedPermissionStatusResponseState enum.
+func (e ElevatedPermissionStatusResponseState) Valid() bool {
+	switch e {
+	case ElevatedPermissionStatusResponseStateApproved:
+		return true
+	case ElevatedPermissionStatusResponseStateExpired:
+		return true
+	case ElevatedPermissionStatusResponseStatePending:
 		return true
 	default:
 		return false
@@ -174,6 +216,12 @@ func (e StorageBackend) Valid() bool {
 	}
 }
 
+// AgentProfile defines model for AgentProfile.
+type AgentProfile struct {
+	// Enabled Whether the agent profile is enabled for the cluster; enabling it requires managedControllerProfile.enabledControllers to contain agent-sandbox
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
 // AuthenticationExpressionRule defines model for AuthenticationExpressionRule.
 type AuthenticationExpressionRule struct {
 	// Expression CEL expression evaluated by kube-apiserver.
@@ -257,6 +305,12 @@ type Cluster struct {
 	Status   *ClusterStatus   `json:"status,omitempty"`
 }
 
+// ClusterCAResponse defines model for ClusterCAResponse.
+type ClusterCAResponse struct {
+	// CaCert Base64 encoded PEM cluster CA certificate (ca.crt)
+	CaCert *string `json:"caCert,omitempty"`
+}
+
 // ClusterMetadata defines model for ClusterMetadata.
 type ClusterMetadata struct {
 	// Etag Entity tag for optimistic concurrency
@@ -274,6 +328,8 @@ type ClusterRequest struct {
 
 // ClusterSpec defines model for ClusterSpec.
 type ClusterSpec struct {
+	AgentProfile *AgentProfile `json:"agentProfile,omitempty"`
+
 	// Authentication When supplied on cluster update, replaces the existing authentication profile. Omit to leave it unchanged.
 	Authentication *AuthenticationProfile `json:"authentication,omitempty"`
 
@@ -328,6 +384,261 @@ type ComponentProfile struct {
 	Version *string `json:"version,omitempty"`
 }
 
+// ElevatedPermissionApproveDetails Grant details reconstructed server-side from the stored request.
+type ElevatedPermissionApproveDetails struct {
+	// ClusterId Canonical cluster entity ID.
+	ClusterId   *string `json:"cluster_id,omitempty"`
+	ClusterRole *string `json:"cluster_role,omitempty"`
+
+	// MaxRenew Effective renewal count, as a string.
+	MaxRenew       *string `json:"max_renew,omitempty"`
+	Namespace      *string `json:"namespace,omitempty"`
+	Role           *string `json:"role,omitempty"`
+	ServiceAccount *string `json:"service_account,omitempty"`
+
+	// Source Requesting client application (`azp`) recorded at create time.
+	Source   *string `json:"source,omitempty"`
+	TenantId *string `json:"tenant_id,omitempty"`
+
+	// ValidFor Effective validity window as a Go duration string, e.g. "1h0m0s" (default "5m0s").
+	ValidFor *string `json:"valid_for,omitempty"`
+}
+
+// ElevatedPermissionApproveRequest defines model for ElevatedPermissionApproveRequest.
+type ElevatedPermissionApproveRequest struct {
+	// MaxRenew How many times the grant may be renewed after the initial window. Optional — omit or 0 for the default of 3; negative values are rejected.
+	MaxRenew *int `json:"maxRenew,omitempty"`
+
+	// ValidFor Duration the grant stays valid per approval/renewal, in Go duration syntax such as "30s", "10m", "1h" or "1h30m". Optional — defaults to 5m when omitted.
+	ValidFor *string `json:"validFor,omitempty"`
+}
+
+// ElevatedPermissionApproveResponse defines model for ElevatedPermissionApproveResponse.
+type ElevatedPermissionApproveResponse struct {
+	// ClusterRoleBindingName Created ClusterRoleBinding name (`jit-{id}`), when a ClusterRoleBinding was created.
+	ClusterRoleBindingName *string `json:"cluster_role_binding_name,omitempty"`
+
+	// Details Grant details reconstructed server-side from the stored request.
+	Details ElevatedPermissionApproveDetails `json:"details"`
+
+	// Id Elevated permission request ID.
+	Id string `json:"id"`
+
+	// RoleBindingName Created RoleBinding name (`jit-{id}-{namespace}`), when a RoleBinding was created.
+	RoleBindingName *string                                 `json:"role_binding_name,omitempty"`
+	Status          ElevatedPermissionApproveResponseStatus `json:"status"`
+}
+
+// ElevatedPermissionApproveResponseStatus defines model for ElevatedPermissionApproveResponse.Status.
+type ElevatedPermissionApproveResponseStatus string
+
+// ElevatedPermissionBinding defines model for ElevatedPermissionBinding.
+type ElevatedPermissionBinding struct {
+	// Kind Binding kind (RoleBinding or ClusterRoleBinding).
+	Kind *string `json:"kind,omitempty"`
+
+	// Name Binding name.
+	Name *string `json:"name,omitempty"`
+
+	// Namespace Binding namespace; empty for ClusterRoleBinding.
+	Namespace *string `json:"namespace,omitempty"`
+}
+
+// ElevatedPermissionCreateRequest Elevated permission request to create. Fields are trusted as
+// provided by the authenticated caller (`source` is the caller's
+// `azp`, taken as-is, not read from the caller's token) and then
+// validated against the datastore: the cluster must exist and be
+// running, and `TenantUser{tenantId, userId}` must exist. The signed
+// representation is stored server-side and never returned.
+type ElevatedPermissionCreateRequest struct {
+	// ClusterId Target cluster identifier (entity ID or snowflake base36 ID). Optional — the URL path value is authoritative and a conflicting payload value is rejected.
+	ClusterId *string `json:"clusterId,omitempty"`
+
+	// ClusterRole ClusterRole to grant. With `namespace` it creates a RoleBinding to the ClusterRole in that namespace; without `namespace` it creates a ClusterRoleBinding. At least one of role or clusterRole is required.
+	ClusterRole *string `json:"clusterRole,omitempty"`
+
+	// Namespace Namespace of the RoleBinding and of the service account subject. Required when `role` is set. With `clusterRole` alone it selects a RoleBinding to the ClusterRole in that namespace; omit it (with `clusterRole` only) to create a ClusterRoleBinding instead.
+	Namespace *string `json:"namespace,omitempty"`
+
+	// RequestId Client-chosen unique request ID (becomes the elevated permission `id`). Must be a DNS-label-shaped string of at most 63 characters. Generated by the server when omitted.
+	RequestId *string `json:"requestId,omitempty"`
+
+	// Role (Namespaced) Role granted via a RoleBinding in `namespace`. Requires `namespace`. At least one of role or clusterRole is required.
+	Role *string `json:"role,omitempty"`
+
+	// ServiceAccount ServiceAccount that receives the permission, in required "{namespace}/{serviceAccountName}" format.
+	ServiceAccount string `json:"serviceAccount"`
+
+	// Source Requesting client application (`azp` claim), trusted as provided in the payload.
+	Source string `json:"source"`
+
+	// TenantId Tenant/workspace identifier. Validated via TenantUser lookup together with userId.
+	TenantId string `json:"tenantId"`
+
+	// UserId User identifier used for the TenantUser{tenantId, userId} lookup.
+	UserId string `json:"userId"`
+	union  json.RawMessage
+}
+
+// ElevatedPermissionCreateRequest0 defines model for .
+type ElevatedPermissionCreateRequest0 = interface{}
+
+// ElevatedPermissionCreateRequest1 defines model for .
+type ElevatedPermissionCreateRequest1 = interface{}
+
+// ElevatedPermissionCreateResponse defines model for ElevatedPermissionCreateResponse.
+type ElevatedPermissionCreateResponse struct {
+	// ClusterId Cluster snowflake ID (base36).
+	ClusterId string `json:"cluster_id"`
+
+	// ExpiresAt When the stored request stops being approvable (10 minutes after creation).
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Id Elevated permission request ID; used in the approve/renew/status URLs.
+	Id string `json:"id"`
+
+	// Status Initial request state (awaiting approval).
+	Status ElevatedPermissionCreateResponseStatus `json:"status"`
+}
+
+// ElevatedPermissionCreateResponseStatus Initial request state (awaiting approval).
+type ElevatedPermissionCreateResponseStatus string
+
+// ElevatedPermissionGrant What permission is being requested.
+type ElevatedPermissionGrant struct {
+	// BindingKind Binding kind(s) approval will create.
+	BindingKind *ElevatedPermissionGrantBindingKind `json:"binding_kind,omitempty"`
+
+	// ClusterRole ClusterRole granted (via RoleBinding in `namespace`, or via ClusterRoleBinding when namespace is empty and no role is set).
+	ClusterRole *string `json:"cluster_role,omitempty"`
+
+	// ClusterRoleBindingName Expected ClusterRoleBinding name (`jit-{id}`), when a ClusterRoleBinding will be created.
+	ClusterRoleBindingName *string `json:"cluster_role_binding_name,omitempty"`
+
+	// Namespace Namespace the RoleBinding is created in. Empty for a pure ClusterRoleBinding request.
+	Namespace *string `json:"namespace,omitempty"`
+
+	// Role (Namespaced) Role granted via a RoleBinding. Empty when only a clusterRole is requested.
+	Role *string `json:"role,omitempty"`
+
+	// RoleBindingName Expected RoleBinding name (`jit-{id}-{namespace}`), when a RoleBinding will be created.
+	RoleBindingName *string `json:"role_binding_name,omitempty"`
+}
+
+// ElevatedPermissionGrantBindingKind Binding kind(s) approval will create.
+type ElevatedPermissionGrantBindingKind string
+
+// ElevatedPermissionRenewResponse defines model for ElevatedPermissionRenewResponse.
+type ElevatedPermissionRenewResponse struct {
+	// ClusterId Cluster snowflake ID (base36).
+	ClusterId string `json:"cluster_id"`
+
+	// ClusterRoleBindingName ClusterRoleBinding name (`jit-{id}`), when a ClusterRoleBinding was renewed.
+	ClusterRoleBindingName *string `json:"cluster_role_binding_name,omitempty"`
+
+	// Id Elevated permission request ID.
+	Id      string `json:"id"`
+	Message string `json:"message"`
+
+	// MissingBindings Bindings named by the stored request that no longer exist in the cluster, if any.
+	MissingBindings *[]string `json:"missing_bindings,omitempty"`
+
+	// NotAfter Unix timestamp (seconds) written to `jit.kubehub.io/notAfter` on each renewed binding (now + ValidFor, capped at the signed renewal limit).
+	NotAfter int64 `json:"not_after"`
+
+	// RenewedBindings Renewed bindings as "<Kind>/<name>".
+	RenewedBindings []string `json:"renewed_bindings"`
+
+	// RoleBindingName RoleBinding name (`jit-{id}-{namespace}`), when a RoleBinding was renewed.
+	RoleBindingName *string `json:"role_binding_name,omitempty"`
+}
+
+// ElevatedPermissionRequester Who is requesting the elevated permission — the client application and the service account that will receive the grant.
+type ElevatedPermissionRequester struct {
+	// ServiceAccount ServiceAccount receiving the permission, in "{namespace}/{serviceAccountName}" format.
+	ServiceAccount string `json:"service_account"`
+
+	// ServiceAccountName ServiceAccount name part.
+	ServiceAccountName string `json:"service_account_name"`
+
+	// ServiceAccountNamespace ServiceAccount namespace part (the subject namespace on the created binding).
+	ServiceAccountNamespace string `json:"service_account_namespace"`
+
+	// Source Requesting client application (`azp`) recorded at create time.
+	Source string `json:"source"`
+
+	// TenantId Tenant/workspace identifier from the create request.
+	TenantId *string `json:"tenant_id,omitempty"`
+
+	// UserId User identifier from the create request (validated against the tenant at create time).
+	UserId *string `json:"user_id,omitempty"`
+}
+
+// ElevatedPermissionStatusResponse defines model for ElevatedPermissionStatusResponse.
+type ElevatedPermissionStatusResponse struct {
+	// ApprovalUnknown Present (true) when the bindings could not be read as the caller, so `state` was derived from the request expiry alone.
+	ApprovalUnknown *bool `json:"approval_unknown,omitempty"`
+
+	// Approved True only in state `approved`.
+	Approved bool `json:"approved"`
+
+	// ApprovedAt Unix timestamp (seconds) of approval, decoded from the binding's signed renew info. Present only when a binding was found.
+	ApprovedAt *int64 `json:"approved_at,omitempty"`
+
+	// Approver User ID (sub) of the approving user recorded in the signed renew info, when present.
+	Approver *string `json:"approver,omitempty"`
+
+	// Bindings Bindings located in the cluster for this request. Present only when a binding was found.
+	Bindings *[]ElevatedPermissionBinding `json:"bindings,omitempty"`
+
+	// ClusterId Cluster snowflake ID (base36) resolved from the URL.
+	ClusterId string `json:"cluster_id"`
+
+	// ClusterName Cluster name (same value as the {name} path parameter).
+	ClusterName string `json:"cluster_name"`
+
+	// ExpiresAt When the stored request stops being approvable (10 minutes after creation).
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// Id Elevated permission request ID.
+	Id string `json:"id"`
+
+	// MaxRenew Number of renewals allowed after the initial grant, decoded from the signed renew info. Present only when a binding was found.
+	MaxRenew *int64 `json:"max_renew,omitempty"`
+
+	// MaxValidUntil Hard renewal limit (unix seconds) from the signed renew info. Present only when a binding was found.
+	MaxValidUntil *int64 `json:"max_valid_until,omitempty"`
+
+	// NotAfter Unix timestamp (seconds) from the binding's `jit.kubehub.io/notAfter` annotation. Present only when a binding was found.
+	NotAfter *int64 `json:"not_after,omitempty"`
+
+	// Permission What permission is being requested.
+	Permission ElevatedPermissionGrant `json:"permission"`
+
+	// Request Who is requesting the elevated permission — the client application and the service account that will receive the grant.
+	Request ElevatedPermissionRequester `json:"request"`
+
+	// RequestedAt When the request was created (stored token issued-at).
+	RequestedAt *time.Time `json:"requested_at,omitempty"`
+
+	// State `pending` — no binding yet and the request is still within its
+	// 10-minute approve window. `approved` — a binding exists and is
+	// live (before notAfter and inside the signed renewal window).
+	// `expired` — the request lapsed before approval, or the grant's
+	// notAfter/renewal window has passed.
+	State ElevatedPermissionStatusResponseState `json:"state"`
+
+	// ValidFor Per-approval validity window in seconds, decoded from the signed renew info. Present only when a binding was found.
+	ValidFor *int64 `json:"valid_for,omitempty"`
+}
+
+// ElevatedPermissionStatusResponseState `pending` — no binding yet and the request is still within its
+// 10-minute approve window. `approved` — a binding exists and is
+// live (before notAfter and inside the signed renewal window).
+// `expired` — the request lapsed before approval, or the grant's
+// notAfter/renewal window has passed.
+type ElevatedPermissionStatusResponseState string
+
 // ExtraClaimMapping defines model for ExtraClaimMapping.
 type ExtraClaimMapping struct {
 	Key             string `json:"key"`
@@ -342,174 +653,6 @@ type HardwareInfo struct {
 	// IsVirtual Whether this is a VM or physical machine
 	IsVirtual *bool   `json:"isVirtual,omitempty"`
 	Memory    *Memory `json:"memory,omitempty"`
-}
-
-// JITRequestApproveDetails Grant details reconstructed from the verified signed token.
-type JITRequestApproveDetails struct {
-	// ClusterId Canonical cluster entity ID.
-	ClusterId   *string `json:"cluster_id,omitempty"`
-	ClusterRole *string `json:"cluster_role,omitempty"`
-
-	// MaxRenew Effective renewal count, as a string.
-	MaxRenew       *string `json:"max_renew,omitempty"`
-	Namespace      *string `json:"namespace,omitempty"`
-	Role           *string `json:"role,omitempty"`
-	ServiceAccount *string `json:"service_account,omitempty"`
-
-	// Source Requesting client application (`azp`) recorded at sign time.
-	Source   *string `json:"source,omitempty"`
-	TenantId *string `json:"tenant_id,omitempty"`
-
-	// ValidFor Effective validity window as a Go duration string, e.g. "1h0m0s" (default "5m0s").
-	ValidFor *string `json:"valid_for,omitempty"`
-}
-
-// JITRequestApproveRequest defines model for JITRequestApproveRequest.
-type JITRequestApproveRequest struct {
-	// JitRequestToken Signed JIT request token returned by the admin sign API. Verified against the server signing key; never usable as an authentication token.
-	JitRequestToken string `json:"jitRequestToken"`
-
-	// MaxRenew How many times the grant may be renewed after the initial window (hard limit enforced via signedRenewInfo = approvedAt + validFor*(maxRenew+1), e.g. validFor=10m/maxRenew=3 lasts 40m total). Optional — omit or 0 for the default of 3; negative values are rejected.
-	MaxRenew *int `json:"maxRenew,omitempty"`
-
-	// ValidFor Duration the grant stays valid per approval/renewal, in Go duration syntax such as "30s", "10m", "1h" or "1h30m" (written to `jit.kubehub.io/notAfter` as now+validFor). Optional — defaults to 5m when omitted. Unparseable, zero, negative, or sub-second values are rejected.
-	ValidFor *string `json:"validFor,omitempty"`
-}
-
-// JITRequestApproveResponse defines model for JITRequestApproveResponse.
-type JITRequestApproveResponse struct {
-	// ClusterRoleBindingName Created ClusterRoleBinding name (`jit-{requestId}`); present when a ClusterRoleBinding was created (clusterRole without namespace).
-	ClusterRoleBindingName *string `json:"cluster_role_binding_name,omitempty"`
-
-	// Details Grant details reconstructed from the verified signed token.
-	Details JITRequestApproveDetails `json:"details"`
-
-	// RbacAnnotations Annotations written to the created bindings — requestId, signedRenewInfo, notAfter (see the operation description).
-	RbacAnnotations *map[string]string `json:"rbac_annotations,omitempty"`
-
-	// RoleBindingName Created RoleBinding name (`jit-{requestId}-{namespace}`); present when a RoleBinding was created (role+namespace, or clusterRole+namespace).
-	RoleBindingName *string                         `json:"role_binding_name,omitempty"`
-	Status          JITRequestApproveResponseStatus `json:"status"`
-}
-
-// JITRequestApproveResponseStatus defines model for JITRequestApproveResponse.Status.
-type JITRequestApproveResponseStatus string
-
-// JITRequestRenewRequest defines model for JITRequestRenewRequest.
-type JITRequestRenewRequest struct {
-	// JitRequestToken Signed JIT request token returned by the sign API.
-	JitRequestToken string `json:"jitRequestToken"`
-}
-
-// JITRequestRenewResponse defines model for JITRequestRenewResponse.
-type JITRequestRenewResponse struct {
-	// ClusterId Cluster snowflake ID (base36) resolved from the token/URL.
-	ClusterId string `json:"cluster_id"`
-
-	// ClusterRoleBindingName ClusterRoleBinding name (`jit-{requestId}`), when a ClusterRoleBinding was renewed.
-	ClusterRoleBindingName *string `json:"cluster_role_binding_name,omitempty"`
-	Message                string  `json:"message"`
-
-	// MissingBindings Bindings named by the token that no longer exist in the cluster, if any.
-	MissingBindings *[]string `json:"missing_bindings,omitempty"`
-
-	// NotAfter Unix timestamp (seconds) written to `jit.kubehub.io/notAfter` on each renewed binding (now + ValidFor).
-	NotAfter int64 `json:"not_after"`
-
-	// RenewedBindings Renewed bindings as "<Kind>/<name>", e.g. "RoleBinding/jit-<requestId>-production".
-	RenewedBindings []string `json:"renewed_bindings"`
-	RequestId       string   `json:"request_id"`
-
-	// RoleBindingName RoleBinding name (`jit-{requestId}-{namespace}`), when a RoleBinding was renewed.
-	RoleBindingName *string                       `json:"role_binding_name,omitempty"`
-	Status          JITRequestRenewResponseStatus `json:"status"`
-}
-
-// JITRequestRenewResponseStatus defines model for JITRequestRenewResponse.Status.
-type JITRequestRenewResponseStatus string
-
-// JITRequestSignRequest JIT permission request to sign. Fields are trusted as provided by
-// the authenticated caller (`source` is the caller's
-// `azp`, taken as-is, not read from the caller's token) and then
-// validated against the datastore: the cluster must exist and be
-// running, and `TenantUser{tenantId, userId}` must exist.
-type JITRequestSignRequest struct {
-	// ClusterId Target cluster identifier (entity ID or snowflake base36 ID). Optional — the URL path value is authoritative and a conflicting payload value is rejected.
-	ClusterId *string `json:"clusterId,omitempty"`
-
-	// ClusterRole ClusterRole to grant. With `namespace` it creates a RoleBinding
-	// to the ClusterRole in that namespace; without `namespace` it
-	// creates a ClusterRoleBinding. At least one of role or clusterRole
-	// is required.
-	ClusterRole *string `json:"clusterRole,omitempty"`
-
-	// Namespace Namespace of the RoleBinding and of the service account subject.
-	// Required when `role` is set. With `clusterRole` alone it selects
-	// a RoleBinding to the ClusterRole in that namespace; omit it
-	// (with `clusterRole` only) to create a ClusterRoleBinding instead.
-	Namespace *string `json:"namespace,omitempty"`
-
-	// RequestId Client-chosen unique request ID. Generated by the server when omitted; returned as request_id and embedded in the signed token.
-	RequestId *string `json:"requestId,omitempty"`
-
-	// Role (Namespaced) Role granted via a RoleBinding in `namespace`. Requires `namespace`. At least one of role or clusterRole is required.
-	Role *string `json:"role,omitempty"`
-
-	// ServiceAccount ServiceAccount that receives the permission, in required "{namespace}/{serviceAccountName}" format. Other formats are rejected. The namespace part becomes the subject namespace on the created binding(s); the separate `namespace` field (when set) scopes the RoleBinding itself.
-	ServiceAccount string `json:"serviceAccount"`
-
-	// Source Requesting client application (`azp` claim), trusted as provided in the payload.
-	Source string `json:"source"`
-
-	// TenantId Tenant/workspace identifier. Validated via TenantUser lookup together with userId.
-	TenantId string `json:"tenantId"`
-
-	// UserId User identifier used for the TenantUser{tenantId, userId} lookup.
-	UserId string `json:"userId"`
-	union  json.RawMessage
-}
-
-// JITRequestSignRequest0 defines model for .
-type JITRequestSignRequest0 = interface{}
-
-// JITRequestSignRequest1 defines model for .
-type JITRequestSignRequest1 = interface{}
-
-// JITRequestSignResponse defines model for JITRequestSignResponse.
-type JITRequestSignResponse struct {
-	// ExpiresAt When the signed token expires (10 minutes after issue).
-	ExpiresAt time.Time `json:"expires_at"`
-
-	// JitRequestToken Signed JIT request token (issuer `kubehubjit`).
-	// This is NOT an authentication token and must never be used as
-	// one; pass it to the approve API, and to the renew API to extend
-	// an approved grant. It expires 10 minutes after issue.
-	JitRequestToken string `json:"jit_request_token"`
-
-	// RequestId Request ID embedded in the token; also used to reconstruct the RoleBinding/ClusterRoleBinding names at renew time.
-	RequestId string `json:"request_id"`
-}
-
-// JITRequestStatusResponse defines model for JITRequestStatusResponse.
-type JITRequestStatusResponse struct {
-	// Approved True only when a JIT binding exists, its signedRenewInfo verifies, and now is still before notAfter and inside the signed renewal window.
-	Approved bool `json:"approved"`
-
-	// Approver User ID (sub) of the approving user recorded in the signed renew info, when present.
-	Approver *string `json:"approver,omitempty"`
-
-	// ClusterId Cluster snowflake ID (base36) resolved from the URL.
-	ClusterId string `json:"cluster_id"`
-
-	// MaxRenew Number of renewals allowed after the initial grant, decoded from the signed renew info. Present only when a binding was found.
-	MaxRenew *int64 `json:"maxRenew,omitempty"`
-
-	// NotAfter Unix timestamp (seconds) from the binding's `jit.kubehub.io/notAfter` annotation. Present only when a binding was found.
-	NotAfter  *int64 `json:"notAfter,omitempty"`
-	RequestId string `json:"request_id"`
-
-	// ValidFor Per-approval validity window in seconds, decoded from the signed renew info. Present only when a binding was found.
-	ValidFor *int64 `json:"validFor,omitempty"`
 }
 
 // KubeconfigResponse defines model for KubeconfigResponse.
@@ -784,34 +927,31 @@ type UpdateNodeJSONRequestBody = Node
 // UpdateClusterJSONRequestBody defines body for UpdateCluster for application/json ContentType.
 type UpdateClusterJSONRequestBody = ClusterRequest
 
-// SignJITRequestJSONRequestBody defines body for SignJITRequest for application/json ContentType.
-type SignJITRequestJSONRequestBody = JITRequestSignRequest
+// CreateElevatedPermissionJSONRequestBody defines body for CreateElevatedPermission for application/json ContentType.
+type CreateElevatedPermissionJSONRequestBody = ElevatedPermissionCreateRequest
 
-// ApproveJITRequestJSONRequestBody defines body for ApproveJITRequest for application/json ContentType.
-type ApproveJITRequestJSONRequestBody = JITRequestApproveRequest
-
-// RenewJITRequestJSONRequestBody defines body for RenewJITRequest for application/json ContentType.
-type RenewJITRequestJSONRequestBody = JITRequestRenewRequest
+// ApproveElevatedPermissionJSONRequestBody defines body for ApproveElevatedPermission for application/json ContentType.
+type ApproveElevatedPermissionJSONRequestBody = ElevatedPermissionApproveRequest
 
 // CreatePersonalAccessTokenJSONRequestBody defines body for CreatePersonalAccessToken for application/json ContentType.
 type CreatePersonalAccessTokenJSONRequestBody = PersonalAccessTokenCreateRequest
 
-// AsJITRequestSignRequest0 returns the union data inside the JITRequestSignRequest as a JITRequestSignRequest0
-func (t JITRequestSignRequest) AsJITRequestSignRequest0() (JITRequestSignRequest0, error) {
-	var body JITRequestSignRequest0
+// AsElevatedPermissionCreateRequest0 returns the union data inside the ElevatedPermissionCreateRequest as a ElevatedPermissionCreateRequest0
+func (t ElevatedPermissionCreateRequest) AsElevatedPermissionCreateRequest0() (ElevatedPermissionCreateRequest0, error) {
+	var body ElevatedPermissionCreateRequest0
 	err := json.Unmarshal(t.union, &body)
 	return body, err
 }
 
-// FromJITRequestSignRequest0 overwrites any union data inside the JITRequestSignRequest as the provided JITRequestSignRequest0
-func (t *JITRequestSignRequest) FromJITRequestSignRequest0(v JITRequestSignRequest0) error {
+// FromElevatedPermissionCreateRequest0 overwrites any union data inside the ElevatedPermissionCreateRequest as the provided ElevatedPermissionCreateRequest0
+func (t *ElevatedPermissionCreateRequest) FromElevatedPermissionCreateRequest0(v ElevatedPermissionCreateRequest0) error {
 	b, err := json.Marshal(v)
 	t.union = b
 	return err
 }
 
-// MergeJITRequestSignRequest0 performs a merge with any union data inside the JITRequestSignRequest, using the provided JITRequestSignRequest0
-func (t *JITRequestSignRequest) MergeJITRequestSignRequest0(v JITRequestSignRequest0) error {
+// MergeElevatedPermissionCreateRequest0 performs a merge with any union data inside the ElevatedPermissionCreateRequest, using the provided ElevatedPermissionCreateRequest0
+func (t *ElevatedPermissionCreateRequest) MergeElevatedPermissionCreateRequest0(v ElevatedPermissionCreateRequest0) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -822,22 +962,22 @@ func (t *JITRequestSignRequest) MergeJITRequestSignRequest0(v JITRequestSignRequ
 	return err
 }
 
-// AsJITRequestSignRequest1 returns the union data inside the JITRequestSignRequest as a JITRequestSignRequest1
-func (t JITRequestSignRequest) AsJITRequestSignRequest1() (JITRequestSignRequest1, error) {
-	var body JITRequestSignRequest1
+// AsElevatedPermissionCreateRequest1 returns the union data inside the ElevatedPermissionCreateRequest as a ElevatedPermissionCreateRequest1
+func (t ElevatedPermissionCreateRequest) AsElevatedPermissionCreateRequest1() (ElevatedPermissionCreateRequest1, error) {
+	var body ElevatedPermissionCreateRequest1
 	err := json.Unmarshal(t.union, &body)
 	return body, err
 }
 
-// FromJITRequestSignRequest1 overwrites any union data inside the JITRequestSignRequest as the provided JITRequestSignRequest1
-func (t *JITRequestSignRequest) FromJITRequestSignRequest1(v JITRequestSignRequest1) error {
+// FromElevatedPermissionCreateRequest1 overwrites any union data inside the ElevatedPermissionCreateRequest as the provided ElevatedPermissionCreateRequest1
+func (t *ElevatedPermissionCreateRequest) FromElevatedPermissionCreateRequest1(v ElevatedPermissionCreateRequest1) error {
 	b, err := json.Marshal(v)
 	t.union = b
 	return err
 }
 
-// MergeJITRequestSignRequest1 performs a merge with any union data inside the JITRequestSignRequest, using the provided JITRequestSignRequest1
-func (t *JITRequestSignRequest) MergeJITRequestSignRequest1(v JITRequestSignRequest1) error {
+// MergeElevatedPermissionCreateRequest1 performs a merge with any union data inside the ElevatedPermissionCreateRequest, using the provided ElevatedPermissionCreateRequest1
+func (t *ElevatedPermissionCreateRequest) MergeElevatedPermissionCreateRequest1(v ElevatedPermissionCreateRequest1) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -848,7 +988,7 @@ func (t *JITRequestSignRequest) MergeJITRequestSignRequest1(v JITRequestSignRequ
 	return err
 }
 
-func (t JITRequestSignRequest) MarshalJSON() ([]byte, error) {
+func (t ElevatedPermissionCreateRequest) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	if err != nil {
 		return nil, err
@@ -920,7 +1060,7 @@ func (t JITRequestSignRequest) MarshalJSON() ([]byte, error) {
 	return b, err
 }
 
-func (t *JITRequestSignRequest) UnmarshalJSON(b []byte) error {
+func (t *ElevatedPermissionCreateRequest) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	if err != nil {
 		return err
@@ -1114,26 +1254,27 @@ type ClientInterface interface {
 
 	UpdateCluster(ctx context.Context, name string, body UpdateClusterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DownloadCA request
+	DownloadCA(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DownloadKubeconfig request
 	DownloadKubeconfig(ctx context.Context, name string, params *DownloadKubeconfigParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SignJITRequestWithBody request with any body
-	SignJITRequestWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// CreateElevatedPermissionWithBody request with any body
+	CreateElevatedPermissionWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	SignJITRequest(ctx context.Context, name string, body SignJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateElevatedPermission(ctx context.Context, name string, body CreateElevatedPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ApproveJITRequestWithBody request with any body
-	ApproveJITRequestWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// ApproveElevatedPermissionWithBody request with any body
+	ApproveElevatedPermissionWithBody(ctx context.Context, name string, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	ApproveJITRequest(ctx context.Context, name string, body ApproveJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ApproveElevatedPermission(ctx context.Context, name string, id string, body ApproveElevatedPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenewJITRequestWithBody request with any body
-	RenewJITRequestWithBody(ctx context.Context, name string, requestId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// RenewElevatedPermission request
+	RenewElevatedPermission(ctx context.Context, name string, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	RenewJITRequest(ctx context.Context, name string, requestId string, body RenewJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// StatusJITRequest request
-	StatusJITRequest(ctx context.Context, name string, requestId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// StatusElevatedPermission request
+	StatusElevatedPermission(ctx context.Context, name string, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// NodeJoinToken request
 	NodeJoinToken(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1345,6 +1486,18 @@ func (c *Client) UpdateCluster(ctx context.Context, name string, body UpdateClus
 	return c.Client.Do(req)
 }
 
+func (c *Client) DownloadCA(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDownloadCARequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) DownloadKubeconfig(ctx context.Context, name string, params *DownloadKubeconfigParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDownloadKubeconfigRequest(c.Server, name, params)
 	if err != nil {
@@ -1357,8 +1510,8 @@ func (c *Client) DownloadKubeconfig(ctx context.Context, name string, params *Do
 	return c.Client.Do(req)
 }
 
-func (c *Client) SignJITRequestWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSignJITRequestRequestWithBody(c.Server, name, contentType, body)
+func (c *Client) CreateElevatedPermissionWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateElevatedPermissionRequestWithBody(c.Server, name, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1369,8 +1522,8 @@ func (c *Client) SignJITRequestWithBody(ctx context.Context, name string, conten
 	return c.Client.Do(req)
 }
 
-func (c *Client) SignJITRequest(ctx context.Context, name string, body SignJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSignJITRequestRequest(c.Server, name, body)
+func (c *Client) CreateElevatedPermission(ctx context.Context, name string, body CreateElevatedPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateElevatedPermissionRequest(c.Server, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1381,8 +1534,8 @@ func (c *Client) SignJITRequest(ctx context.Context, name string, body SignJITRe
 	return c.Client.Do(req)
 }
 
-func (c *Client) ApproveJITRequestWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewApproveJITRequestRequestWithBody(c.Server, name, contentType, body)
+func (c *Client) ApproveElevatedPermissionWithBody(ctx context.Context, name string, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveElevatedPermissionRequestWithBody(c.Server, name, id, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1393,8 +1546,8 @@ func (c *Client) ApproveJITRequestWithBody(ctx context.Context, name string, con
 	return c.Client.Do(req)
 }
 
-func (c *Client) ApproveJITRequest(ctx context.Context, name string, body ApproveJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewApproveJITRequestRequest(c.Server, name, body)
+func (c *Client) ApproveElevatedPermission(ctx context.Context, name string, id string, body ApproveElevatedPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveElevatedPermissionRequest(c.Server, name, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1405,8 +1558,8 @@ func (c *Client) ApproveJITRequest(ctx context.Context, name string, body Approv
 	return c.Client.Do(req)
 }
 
-func (c *Client) RenewJITRequestWithBody(ctx context.Context, name string, requestId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRenewJITRequestRequestWithBody(c.Server, name, requestId, contentType, body)
+func (c *Client) RenewElevatedPermission(ctx context.Context, name string, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenewElevatedPermissionRequest(c.Server, name, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1417,20 +1570,8 @@ func (c *Client) RenewJITRequestWithBody(ctx context.Context, name string, reque
 	return c.Client.Do(req)
 }
 
-func (c *Client) RenewJITRequest(ctx context.Context, name string, requestId string, body RenewJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRenewJITRequestRequest(c.Server, name, requestId, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) StatusJITRequest(ctx context.Context, name string, requestId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewStatusJITRequestRequest(c.Server, name, requestId)
+func (c *Client) StatusElevatedPermission(ctx context.Context, name string, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStatusElevatedPermissionRequest(c.Server, name, id)
 	if err != nil {
 		return nil, err
 	}
@@ -2034,6 +2175,40 @@ func NewUpdateClusterRequestWithBody(server string, name string, contentType str
 	return req, nil
 }
 
+// NewDownloadCARequest generates requests for DownloadCA
+func NewDownloadCARequest(server string, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/clusters/%s/downloadca", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewDownloadKubeconfigRequest generates requests for DownloadKubeconfig
 func NewDownloadKubeconfigRequest(server string, name string, params *DownloadKubeconfigParams) (*http.Request, error) {
 	var err error
@@ -2095,19 +2270,19 @@ func NewDownloadKubeconfigRequest(server string, name string, params *DownloadKu
 	return req, nil
 }
 
-// NewSignJITRequestRequest calls the generic SignJITRequest builder with application/json body
-func NewSignJITRequestRequest(server string, name string, body SignJITRequestJSONRequestBody) (*http.Request, error) {
+// NewCreateElevatedPermissionRequest calls the generic CreateElevatedPermission builder with application/json body
+func NewCreateElevatedPermissionRequest(server string, name string, body CreateElevatedPermissionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewSignJITRequestRequestWithBody(server, name, "application/json", bodyReader)
+	return NewCreateElevatedPermissionRequestWithBody(server, name, "application/json", bodyReader)
 }
 
-// NewSignJITRequestRequestWithBody generates requests for SignJITRequest with any type of body
-func NewSignJITRequestRequestWithBody(server string, name string, contentType string, body io.Reader) (*http.Request, error) {
+// NewCreateElevatedPermissionRequestWithBody generates requests for CreateElevatedPermission with any type of body
+func NewCreateElevatedPermissionRequestWithBody(server string, name string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2122,7 +2297,7 @@ func NewSignJITRequestRequestWithBody(server string, name string, contentType st
 		return nil, err
 	}
 
-	operationPath := fmt.Sprintf("/clusters/%s/jitRequests", pathParam0)
+	operationPath := fmt.Sprintf("/clusters/%s/elevatedPermission", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2142,66 +2317,19 @@ func NewSignJITRequestRequestWithBody(server string, name string, contentType st
 	return req, nil
 }
 
-// NewApproveJITRequestRequest calls the generic ApproveJITRequest builder with application/json body
-func NewApproveJITRequestRequest(server string, name string, body ApproveJITRequestJSONRequestBody) (*http.Request, error) {
+// NewApproveElevatedPermissionRequest calls the generic ApproveElevatedPermission builder with application/json body
+func NewApproveElevatedPermissionRequest(server string, name string, id string, body ApproveElevatedPermissionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewApproveJITRequestRequestWithBody(server, name, "application/json", bodyReader)
+	return NewApproveElevatedPermissionRequestWithBody(server, name, id, "application/json", bodyReader)
 }
 
-// NewApproveJITRequestRequestWithBody generates requests for ApproveJITRequest with any type of body
-func NewApproveJITRequestRequestWithBody(server string, name string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/clusters/%s/jitRequests/approve", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewRenewJITRequestRequest calls the generic RenewJITRequest builder with application/json body
-func NewRenewJITRequestRequest(server string, name string, requestId string, body RenewJITRequestJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewRenewJITRequestRequestWithBody(server, name, requestId, "application/json", bodyReader)
-}
-
-// NewRenewJITRequestRequestWithBody generates requests for RenewJITRequest with any type of body
-func NewRenewJITRequestRequestWithBody(server string, name string, requestId string, contentType string, body io.Reader) (*http.Request, error) {
+// NewApproveElevatedPermissionRequestWithBody generates requests for ApproveElevatedPermission with any type of body
+func NewApproveElevatedPermissionRequestWithBody(server string, name string, id string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2213,7 +2341,7 @@ func NewRenewJITRequestRequestWithBody(server string, name string, requestId str
 
 	var pathParam1 string
 
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "requestId", requestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2223,7 +2351,7 @@ func NewRenewJITRequestRequestWithBody(server string, name string, requestId str
 		return nil, err
 	}
 
-	operationPath := fmt.Sprintf("/clusters/%s/jitRequests/%s/renew", pathParam0, pathParam1)
+	operationPath := fmt.Sprintf("/clusters/%s/elevatedPermission/%s/approve", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2243,8 +2371,8 @@ func NewRenewJITRequestRequestWithBody(server string, name string, requestId str
 	return req, nil
 }
 
-// NewStatusJITRequestRequest generates requests for StatusJITRequest
-func NewStatusJITRequestRequest(server string, name string, requestId string) (*http.Request, error) {
+// NewRenewElevatedPermissionRequest generates requests for RenewElevatedPermission
+func NewRenewElevatedPermissionRequest(server string, name string, id string) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2256,7 +2384,7 @@ func NewStatusJITRequestRequest(server string, name string, requestId string) (*
 
 	var pathParam1 string
 
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "requestId", requestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2266,7 +2394,48 @@ func NewStatusJITRequestRequest(server string, name string, requestId string) (*
 		return nil, err
 	}
 
-	operationPath := fmt.Sprintf("/clusters/%s/jitRequests/%s/status", pathParam0, pathParam1)
+	operationPath := fmt.Sprintf("/clusters/%s/elevatedPermission/%s/renew", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewStatusElevatedPermissionRequest generates requests for StatusElevatedPermission
+func NewStatusElevatedPermissionRequest(server string, name string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/clusters/%s/elevatedPermission/%s/status", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2533,26 +2702,27 @@ type ClientWithResponsesInterface interface {
 
 	UpdateClusterWithResponse(ctx context.Context, name string, body UpdateClusterJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateClusterResponse, error)
 
+	// DownloadCAWithResponse request
+	DownloadCAWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*DownloadCAResponse, error)
+
 	// DownloadKubeconfigWithResponse request
 	DownloadKubeconfigWithResponse(ctx context.Context, name string, params *DownloadKubeconfigParams, reqEditors ...RequestEditorFn) (*DownloadKubeconfigResponse, error)
 
-	// SignJITRequestWithBodyWithResponse request with any body
-	SignJITRequestWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SignJITRequestResponse, error)
+	// CreateElevatedPermissionWithBodyWithResponse request with any body
+	CreateElevatedPermissionWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateElevatedPermissionResponse, error)
 
-	SignJITRequestWithResponse(ctx context.Context, name string, body SignJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*SignJITRequestResponse, error)
+	CreateElevatedPermissionWithResponse(ctx context.Context, name string, body CreateElevatedPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateElevatedPermissionResponse, error)
 
-	// ApproveJITRequestWithBodyWithResponse request with any body
-	ApproveJITRequestWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveJITRequestResponse, error)
+	// ApproveElevatedPermissionWithBodyWithResponse request with any body
+	ApproveElevatedPermissionWithBodyWithResponse(ctx context.Context, name string, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveElevatedPermissionResponse, error)
 
-	ApproveJITRequestWithResponse(ctx context.Context, name string, body ApproveJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveJITRequestResponse, error)
+	ApproveElevatedPermissionWithResponse(ctx context.Context, name string, id string, body ApproveElevatedPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveElevatedPermissionResponse, error)
 
-	// RenewJITRequestWithBodyWithResponse request with any body
-	RenewJITRequestWithBodyWithResponse(ctx context.Context, name string, requestId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewJITRequestResponse, error)
+	// RenewElevatedPermissionWithResponse request
+	RenewElevatedPermissionWithResponse(ctx context.Context, name string, id string, reqEditors ...RequestEditorFn) (*RenewElevatedPermissionResponse, error)
 
-	RenewJITRequestWithResponse(ctx context.Context, name string, requestId string, body RenewJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewJITRequestResponse, error)
-
-	// StatusJITRequestWithResponse request
-	StatusJITRequestWithResponse(ctx context.Context, name string, requestId string, reqEditors ...RequestEditorFn) (*StatusJITRequestResponse, error)
+	// StatusElevatedPermissionWithResponse request
+	StatusElevatedPermissionWithResponse(ctx context.Context, name string, id string, reqEditors ...RequestEditorFn) (*StatusElevatedPermissionResponse, error)
 
 	// NodeJoinTokenWithResponse request
 	NodeJoinTokenWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*NodeJoinTokenResponse, error)
@@ -2935,6 +3105,36 @@ func (r UpdateClusterResponse) ContentType() string {
 	return ""
 }
 
+type DownloadCAResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ClusterCAResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r DownloadCAResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DownloadCAResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DownloadCAResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DownloadKubeconfigResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2965,14 +3165,14 @@ func (r DownloadKubeconfigResponse) ContentType() string {
 	return ""
 }
 
-type SignJITRequestResponse struct {
+type CreateElevatedPermissionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *JITRequestSignResponse
+	JSON201      *ElevatedPermissionCreateResponse
 }
 
 // Status returns HTTPResponse.Status
-func (r SignJITRequestResponse) Status() string {
+func (r CreateElevatedPermissionResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -2980,7 +3180,7 @@ func (r SignJITRequestResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r SignJITRequestResponse) StatusCode() int {
+func (r CreateElevatedPermissionResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -2988,21 +3188,21 @@ func (r SignJITRequestResponse) StatusCode() int {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r SignJITRequestResponse) ContentType() string {
+func (r CreateElevatedPermissionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
 }
 
-type ApproveJITRequestResponse struct {
+type ApproveElevatedPermissionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *JITRequestApproveResponse
+	JSON200      *ElevatedPermissionApproveResponse
 }
 
 // Status returns HTTPResponse.Status
-func (r ApproveJITRequestResponse) Status() string {
+func (r ApproveElevatedPermissionResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -3010,7 +3210,7 @@ func (r ApproveJITRequestResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r ApproveJITRequestResponse) StatusCode() int {
+func (r ApproveElevatedPermissionResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -3018,21 +3218,21 @@ func (r ApproveJITRequestResponse) StatusCode() int {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ApproveJITRequestResponse) ContentType() string {
+func (r ApproveElevatedPermissionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
 }
 
-type RenewJITRequestResponse struct {
+type RenewElevatedPermissionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *JITRequestRenewResponse
+	JSON200      *ElevatedPermissionRenewResponse
 }
 
 // Status returns HTTPResponse.Status
-func (r RenewJITRequestResponse) Status() string {
+func (r RenewElevatedPermissionResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -3040,7 +3240,7 @@ func (r RenewJITRequestResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r RenewJITRequestResponse) StatusCode() int {
+func (r RenewElevatedPermissionResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -3048,21 +3248,21 @@ func (r RenewJITRequestResponse) StatusCode() int {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RenewJITRequestResponse) ContentType() string {
+func (r RenewElevatedPermissionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
 }
 
-type StatusJITRequestResponse struct {
+type StatusElevatedPermissionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *JITRequestStatusResponse
+	JSON200      *ElevatedPermissionStatusResponse
 }
 
 // Status returns HTTPResponse.Status
-func (r StatusJITRequestResponse) Status() string {
+func (r StatusElevatedPermissionResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -3070,7 +3270,7 @@ func (r StatusJITRequestResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r StatusJITRequestResponse) StatusCode() int {
+func (r StatusElevatedPermissionResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -3078,7 +3278,7 @@ func (r StatusJITRequestResponse) StatusCode() int {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r StatusJITRequestResponse) ContentType() string {
+func (r StatusElevatedPermissionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -3379,6 +3579,15 @@ func (c *ClientWithResponses) UpdateClusterWithResponse(ctx context.Context, nam
 	return ParseUpdateClusterResponse(rsp)
 }
 
+// DownloadCAWithResponse request returning *DownloadCAResponse
+func (c *ClientWithResponses) DownloadCAWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*DownloadCAResponse, error) {
+	rsp, err := c.DownloadCA(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDownloadCAResponse(rsp)
+}
+
 // DownloadKubeconfigWithResponse request returning *DownloadKubeconfigResponse
 func (c *ClientWithResponses) DownloadKubeconfigWithResponse(ctx context.Context, name string, params *DownloadKubeconfigParams, reqEditors ...RequestEditorFn) (*DownloadKubeconfigResponse, error) {
 	rsp, err := c.DownloadKubeconfig(ctx, name, params, reqEditors...)
@@ -3388,64 +3597,56 @@ func (c *ClientWithResponses) DownloadKubeconfigWithResponse(ctx context.Context
 	return ParseDownloadKubeconfigResponse(rsp)
 }
 
-// SignJITRequestWithBodyWithResponse request with arbitrary body returning *SignJITRequestResponse
-func (c *ClientWithResponses) SignJITRequestWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SignJITRequestResponse, error) {
-	rsp, err := c.SignJITRequestWithBody(ctx, name, contentType, body, reqEditors...)
+// CreateElevatedPermissionWithBodyWithResponse request with arbitrary body returning *CreateElevatedPermissionResponse
+func (c *ClientWithResponses) CreateElevatedPermissionWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateElevatedPermissionResponse, error) {
+	rsp, err := c.CreateElevatedPermissionWithBody(ctx, name, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseSignJITRequestResponse(rsp)
+	return ParseCreateElevatedPermissionResponse(rsp)
 }
 
-func (c *ClientWithResponses) SignJITRequestWithResponse(ctx context.Context, name string, body SignJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*SignJITRequestResponse, error) {
-	rsp, err := c.SignJITRequest(ctx, name, body, reqEditors...)
+func (c *ClientWithResponses) CreateElevatedPermissionWithResponse(ctx context.Context, name string, body CreateElevatedPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateElevatedPermissionResponse, error) {
+	rsp, err := c.CreateElevatedPermission(ctx, name, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseSignJITRequestResponse(rsp)
+	return ParseCreateElevatedPermissionResponse(rsp)
 }
 
-// ApproveJITRequestWithBodyWithResponse request with arbitrary body returning *ApproveJITRequestResponse
-func (c *ClientWithResponses) ApproveJITRequestWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveJITRequestResponse, error) {
-	rsp, err := c.ApproveJITRequestWithBody(ctx, name, contentType, body, reqEditors...)
+// ApproveElevatedPermissionWithBodyWithResponse request with arbitrary body returning *ApproveElevatedPermissionResponse
+func (c *ClientWithResponses) ApproveElevatedPermissionWithBodyWithResponse(ctx context.Context, name string, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveElevatedPermissionResponse, error) {
+	rsp, err := c.ApproveElevatedPermissionWithBody(ctx, name, id, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseApproveJITRequestResponse(rsp)
+	return ParseApproveElevatedPermissionResponse(rsp)
 }
 
-func (c *ClientWithResponses) ApproveJITRequestWithResponse(ctx context.Context, name string, body ApproveJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveJITRequestResponse, error) {
-	rsp, err := c.ApproveJITRequest(ctx, name, body, reqEditors...)
+func (c *ClientWithResponses) ApproveElevatedPermissionWithResponse(ctx context.Context, name string, id string, body ApproveElevatedPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveElevatedPermissionResponse, error) {
+	rsp, err := c.ApproveElevatedPermission(ctx, name, id, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseApproveJITRequestResponse(rsp)
+	return ParseApproveElevatedPermissionResponse(rsp)
 }
 
-// RenewJITRequestWithBodyWithResponse request with arbitrary body returning *RenewJITRequestResponse
-func (c *ClientWithResponses) RenewJITRequestWithBodyWithResponse(ctx context.Context, name string, requestId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewJITRequestResponse, error) {
-	rsp, err := c.RenewJITRequestWithBody(ctx, name, requestId, contentType, body, reqEditors...)
+// RenewElevatedPermissionWithResponse request returning *RenewElevatedPermissionResponse
+func (c *ClientWithResponses) RenewElevatedPermissionWithResponse(ctx context.Context, name string, id string, reqEditors ...RequestEditorFn) (*RenewElevatedPermissionResponse, error) {
+	rsp, err := c.RenewElevatedPermission(ctx, name, id, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseRenewJITRequestResponse(rsp)
+	return ParseRenewElevatedPermissionResponse(rsp)
 }
 
-func (c *ClientWithResponses) RenewJITRequestWithResponse(ctx context.Context, name string, requestId string, body RenewJITRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewJITRequestResponse, error) {
-	rsp, err := c.RenewJITRequest(ctx, name, requestId, body, reqEditors...)
+// StatusElevatedPermissionWithResponse request returning *StatusElevatedPermissionResponse
+func (c *ClientWithResponses) StatusElevatedPermissionWithResponse(ctx context.Context, name string, id string, reqEditors ...RequestEditorFn) (*StatusElevatedPermissionResponse, error) {
+	rsp, err := c.StatusElevatedPermission(ctx, name, id, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseRenewJITRequestResponse(rsp)
-}
-
-// StatusJITRequestWithResponse request returning *StatusJITRequestResponse
-func (c *ClientWithResponses) StatusJITRequestWithResponse(ctx context.Context, name string, requestId string, reqEditors ...RequestEditorFn) (*StatusJITRequestResponse, error) {
-	rsp, err := c.StatusJITRequest(ctx, name, requestId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStatusJITRequestResponse(rsp)
+	return ParseStatusElevatedPermissionResponse(rsp)
 }
 
 // NodeJoinTokenWithResponse request returning *NodeJoinTokenResponse
@@ -3798,6 +3999,32 @@ func ParseUpdateClusterResponse(rsp *http.Response) (*UpdateClusterResponse, err
 	return response, nil
 }
 
+// ParseDownloadCAResponse parses an HTTP response from a DownloadCAWithResponse call
+func ParseDownloadCAResponse(rsp *http.Response) (*DownloadCAResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DownloadCAResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ClusterCAResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDownloadKubeconfigResponse parses an HTTP response from a DownloadKubeconfigWithResponse call
 func ParseDownloadKubeconfigResponse(rsp *http.Response) (*DownloadKubeconfigResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -3824,22 +4051,48 @@ func ParseDownloadKubeconfigResponse(rsp *http.Response) (*DownloadKubeconfigRes
 	return response, nil
 }
 
-// ParseSignJITRequestResponse parses an HTTP response from a SignJITRequestWithResponse call
-func ParseSignJITRequestResponse(rsp *http.Response) (*SignJITRequestResponse, error) {
+// ParseCreateElevatedPermissionResponse parses an HTTP response from a CreateElevatedPermissionWithResponse call
+func ParseCreateElevatedPermissionResponse(rsp *http.Response) (*CreateElevatedPermissionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &SignJITRequestResponse{
+	response := &CreateElevatedPermissionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ElevatedPermissionCreateResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveElevatedPermissionResponse parses an HTTP response from a ApproveElevatedPermissionWithResponse call
+func ParseApproveElevatedPermissionResponse(rsp *http.Response) (*ApproveElevatedPermissionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveElevatedPermissionResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest JITRequestSignResponse
+		var dest ElevatedPermissionApproveResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -3850,22 +4103,22 @@ func ParseSignJITRequestResponse(rsp *http.Response) (*SignJITRequestResponse, e
 	return response, nil
 }
 
-// ParseApproveJITRequestResponse parses an HTTP response from a ApproveJITRequestWithResponse call
-func ParseApproveJITRequestResponse(rsp *http.Response) (*ApproveJITRequestResponse, error) {
+// ParseRenewElevatedPermissionResponse parses an HTTP response from a RenewElevatedPermissionWithResponse call
+func ParseRenewElevatedPermissionResponse(rsp *http.Response) (*RenewElevatedPermissionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &ApproveJITRequestResponse{
+	response := &RenewElevatedPermissionResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest JITRequestApproveResponse
+		var dest ElevatedPermissionRenewResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -3876,48 +4129,22 @@ func ParseApproveJITRequestResponse(rsp *http.Response) (*ApproveJITRequestRespo
 	return response, nil
 }
 
-// ParseRenewJITRequestResponse parses an HTTP response from a RenewJITRequestWithResponse call
-func ParseRenewJITRequestResponse(rsp *http.Response) (*RenewJITRequestResponse, error) {
+// ParseStatusElevatedPermissionResponse parses an HTTP response from a StatusElevatedPermissionWithResponse call
+func ParseStatusElevatedPermissionResponse(rsp *http.Response) (*StatusElevatedPermissionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &RenewJITRequestResponse{
+	response := &StatusElevatedPermissionResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest JITRequestRenewResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseStatusJITRequestResponse parses an HTTP response from a StatusJITRequestWithResponse call
-func ParseStatusJITRequestResponse(rsp *http.Response) (*StatusJITRequestResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &StatusJITRequestResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest JITRequestStatusResponse
+		var dest ElevatedPermissionStatusResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
