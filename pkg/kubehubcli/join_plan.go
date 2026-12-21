@@ -214,6 +214,9 @@ func newJoinPlan(info *HostInfo, opts *JoinOptions, preflight *PreflightResult, 
 	if opts != nil && opts.InstallGvisor {
 		plan.Software = append(plan.Software, JoinPlanItem{Summary: "gVisor runtime (runsc)"})
 	}
+	if opts != nil && opts.InstallSmolvm {
+		plan.Software = append(plan.Software, JoinPlanItem{Summary: "smolvm runtime (containerd-shim-smolvm-v2)"})
+	}
 	return plan
 }
 

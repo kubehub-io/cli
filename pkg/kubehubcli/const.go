@@ -47,6 +47,19 @@ const (
 	GvisorRuntimeType       = "io.containerd.runsc.v1"
 	GvisorRuntimeOptionsURL = "io.containerd.runsc.v1.options"
 
+	// smolvm is an opt-in sandbox runtime (like gVisor but KVM-based).
+	// See https://github.com/smol-machines/smolvm
+	SmolvmVersion        = "1.42.0"
+	SmolvmReleaseURLBase = "https://github.com/smol-machines/smolvm/releases/download"
+	SmolvmHandler        = "smolvm"
+	SmolvmRuntimeType    = "io.containerd.smolvm.v2"
+	SmolvmShimBinaryPath = "/usr/local/bin/containerd-shim-smolvm-v2"
+	SmolvmStateDir       = "/var/lib/smolvm"
+
+	smolvmConfigBeginMarker = "# BEGIN kubehubcli smolvm"
+	smolvmConfigEndMarker   = "# END kubehubcli smolvm"
+	smolvmConfigRangeRegex  = "/^# BEGIN kubehubcli smolvm$/,/^# END kubehubcli smolvm$/d"
+
 	// containerd CRI plugin names differ between containerd 1.x and 2.x.
 	containerdCRICPluginV1 = "io.containerd.grpc.v1.cri"
 	containerdCRICPluginV2 = "io.containerd.cri.v1.runtime"

@@ -133,6 +133,11 @@ type JoinOptions struct {
 	Verbose       bool
 	DeviceMode    bool
 	InstallGvisor bool
+	// InstallSmolvm opt-in installs the smolvm KVM sandbox runtime
+	// (containerd shim + handler registration) and labels the node
+	// runtime/smolvm=enabled, mirroring InstallGvisor. Disabled by
+	// default; forced off in bootstrap-only mode.
+	InstallSmolvm bool
 	Labels        map[string]string
 	Annotations   map[string]string
 
@@ -157,7 +162,14 @@ type JoinOptions struct {
 // argument beginning with "-" removes that label; all other arguments ensure
 // the label has the requested value.
 func MergeNodeLabels(existing, changes map[string]string, gvisorEnabled bool) map[string]string {
-	labels := make(map[string]string, len(existing)+len(changes)+1)
+	return mergeNodeLabels(existing, changes, gvisorEnabled, false)
+}
+
+// mergeNodeLabels is MergeNodeLabels plus the opt-in smolvm runtime label.
+// Labels reach the node both via API registration (Node spec meta) and via
+// the kubelet service --node-labels cmdline, mirroring runtime/gvisor.
+func mergeNodeLabels(existing, changes map[string]string, gvisorEnabled, smolvmEnabled bool) map[string]string {
+	labels := make(map[string]string, len(existing)+len(changes)+2)
 	for key, value := range existing {
 		labels[key] = value
 	}
@@ -170,6 +182,9 @@ func MergeNodeLabels(existing, changes map[string]string, gvisorEnabled bool) ma
 	}
 	if gvisorEnabled {
 		labels["runtime/gvisor"] = "enabled"
+	}
+	if smolvmEnabled {
+		labels["runtime/smolvm"] = "enabled"
 	}
 	return labels
 }
@@ -263,6 +278,7 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 
 	if opts.BootstrapOnly {
 		opts.InstallGvisor = false
+		opts.InstallSmolvm = false
 		if err := requireKubeletInstalled(info); err != nil {
 			return err
 		}
@@ -342,7 +358,7 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 				Arch: &info.Arch,
 				Meta: &v202611.NodeInfo{
 					Ipv4:   &nodeIP,
-					Labels: ptrMap(MergeNodeLabels(nil, opts.Labels, opts.InstallGvisor)),
+					Labels: ptrMap(mergeNodeLabels(nil, opts.Labels, opts.InstallGvisor, opts.InstallSmolvm)),
 				},
 				Annotations: ptrMap(opts.Annotations),
 				Hardware:    hostHardwareToV202607(info.Hardware),
@@ -488,6 +504,12 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 		}
 	}
 
+	if opts.InstallSmolvm {
+		if err := installSmolvmRuntime(info); err != nil {
+			return err
+		}
+	}
+
 	if err := installIscsiadm(); err != nil {
 		return fmt.Errorf("install iscsiadm: %w", err)
 	}
@@ -512,12 +534,15 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 		return fmt.Errorf("install kubectl: %w", err)
 	}
 
-	if err := enableKubelet(MergeNodeLabels(nil, opts.Labels, opts.InstallGvisor)); err != nil {
+	if err := enableKubelet(mergeNodeLabels(nil, opts.Labels, opts.InstallGvisor, opts.InstallSmolvm)); err != nil {
 		return fmt.Errorf("enable kubelet: %w", err)
 	}
 
 	if opts.InstallGvisor {
 		GvisorRuntimeClassHint()
+	}
+	if opts.InstallSmolvm {
+		SmolvmRuntimeClassHint()
 	}
 	slog.Info("Kubelet has been started. Check status with: systemctl status kubelet")
 	slog.Info("=== Join Complete ===")

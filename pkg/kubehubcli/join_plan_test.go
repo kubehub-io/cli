@@ -125,3 +125,16 @@ func TestNewReconcilePlanOmitsCurrentKubelet(t *testing.T) {
 	require.NoError(t, plan.writeTo(&output))
 	require.NotContains(t, output.String(), "kubelet")
 }
+
+func TestNewJoinPlanSmolvmSoftwareItem(t *testing.T) {
+	info := &HostInfo{
+		Runc:       &BinaryInfo{Version: "runc version " + RuncVersion},
+		Containerd: &ContainerdInfo{Version: "containerd v" + ContainerdVersion},
+		Kubelet:    &KubeletInfo{Version: "Kubernetes v1.37.3"},
+	}
+	plan := newJoinPlan(info, &JoinOptions{InstallSmolvm: true}, nil, false)
+
+	var output strings.Builder
+	require.NoError(t, plan.writeTo(&output))
+	require.Contains(t, output.String(), "smolvm runtime (containerd-shim-smolvm-v2)")
+}
