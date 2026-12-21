@@ -1107,3 +1107,16 @@ func TestClusterDownloadCANotFound(t *testing.T) {
 		t.Errorf("stdout = %q, want empty on error", got)
 	}
 }
+
+func TestJoinAndSetupSmolvmFlag(t *testing.T) {
+	for name, cmd := range map[string]*cobra.Command{
+		"node join": nodeJoinCmd(&kubehubcli.Config{}),
+		"setup":     setupCmd(&kubehubcli.Config{}),
+	} {
+		if flag := cmd.Flags().Lookup("install-smolvm"); flag == nil {
+			t.Errorf("%s: --install-smolvm flag missing", name)
+		} else if flag.Value.String() != "false" {
+			t.Errorf("%s: --install-smolvm default = %q, want false (opt-in)", name, flag.Value.String())
+		}
+	}
+}

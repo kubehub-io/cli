@@ -35,6 +35,7 @@ func nodeJoinCmd(cfg *kubehubcli.Config) *cobra.Command {
 			nodeIP, _ := cmd.Flags().GetString("node-ip")
 			disableGvisor, _ := cmd.Flags().GetBool("disable-gvisor")
 			bootstrapOnly, _ := cmd.Flags().GetBool("bootstrap-only")
+			installSmolvm, _ := cmd.Flags().GetBool("install-smolvm")
 			containerRuntimeEndpoint, _ := cmd.Flags().GetString("container-runtime-endpoint")
 			if cluster == "" {
 				cmd.Help()
@@ -52,6 +53,7 @@ func nodeJoinCmd(cfg *kubehubcli.Config) *cobra.Command {
 				Verbose:                  verbose,
 				DeviceMode:               deviceMode,
 				InstallGvisor:            !disableGvisor && !bootstrapOnly,
+				InstallSmolvm:            installSmolvm && !bootstrapOnly,
 				BootstrapOnly:            bootstrapOnly,
 				ContainerRuntimeEndpoint: containerRuntimeEndpoint,
 				Labels:                   getMapFlag(cmd, "label"),
@@ -68,6 +70,7 @@ func nodeJoinCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd.Flags().Bool("disable-gvisor", false, "Do not install gVisor (runsc) or register the runsc containerd runtime handler")
 	cmd.Flags().Bool("bootstrap-only", false, "Minimal join for a pre-installed kubelet: write PKI, kubelet/controller-manager/scheduler kubeconfigs, kubelet config, and static pods, then restart kubelet; install no software (fails if kubelet is not installed)")
 	cmd.Flags().String("container-runtime-endpoint", "", "CRI runtime endpoint written to kubelet/crictl config (default containerd unix:///run/containerd/containerd.sock), e.g. unix:///var/run/crio/crio.sock for CRI-O; a bare socket path is treated as unix")
+	cmd.Flags().Bool("install-smolvm", false, "Opt-in: install the smolvm KVM sandbox runtime (containerd shim) and label the node runtime/smolvm=enabled")
 	cmd.Flags().StringArray("label", nil, "Node label (key=value, can be specified multiple times)")
 	cmd.Flags().StringArray("annotation", nil, "Node annotation (key=value, can be specified multiple times)")
 	cmd.MarkFlagRequired("cluster")
