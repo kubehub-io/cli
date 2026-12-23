@@ -1,7 +1,7 @@
 package kubehubcli
 
 const (
-	ContainerdVersion     = "2.3.7"
+	ContainerdVersion     = "2.3.9"
 	RuncVersion           = "1.4.4"
 	CrictlVersion         = "v1.37.0"
 	ClusterDomain         = "cluster.local"
