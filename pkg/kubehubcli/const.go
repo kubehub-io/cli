@@ -1,8 +1,15 @@
 package kubehubcli
 
+// Component version tracking strategy (see README "Component version
+// tracking"): containerd follows the LTS 2.3.x line at its max patch;
+// runc and smolvm use the previous minor at its max patch (runc's
+// upstream "latest-1" support tier: security + significant fixes);
+// crictl stays aligned with the mainline Kubernetes version (1.37.x);
+// gVisor installs from the latest channel with the minimum-release
+// floor raised at scan time.
 const (
 	ContainerdVersion     = "2.3.9"
-	RuncVersion           = "1.4.4"
+	RuncVersion           = "1.5.4"
 	CrictlVersion         = "v1.37.0"
 	ClusterDomain         = "cluster.local"
 	StaticPodPath         = "/etc/kubernetes/manifests"
@@ -31,7 +38,7 @@ const (
 	// GvisorMinimumRelease contains the fixes for the published gVisor escape
 	// chain. Install from the latest channel, and never treat an older release
 	// as current.
-	GvisorMinimumRelease = "release-20261130.0"
+	GvisorMinimumRelease = "release-20261225.0"
 
 	// GvisorBinDir is where the gVisor release tarball is unpacked to. runsc
 	// resolves gvisor-bin/ relative to its own binary, so these must stay
@@ -49,7 +56,7 @@ const (
 
 	// smolvm is an opt-in sandbox runtime (like gVisor but KVM-based).
 	// See https://github.com/smol-machines/smolvm
-	SmolvmVersion        = "1.42.0"
+	SmolvmVersion        = "1.44.3"
 	SmolvmReleaseURLBase = "https://github.com/smol-machines/smolvm/releases/download"
 	SmolvmHandler        = "smolvm"
 	SmolvmRuntimeType    = "io.containerd.smolvm.v2"

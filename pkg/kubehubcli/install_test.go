@@ -75,7 +75,7 @@ func TestContainerdVersionNeedsUpdate(t *testing.T) {
 	}{
 		{name: "older minor", version: "containerd github.com/containerd/containerd/v2 2.2.0", want: true},
 		{name: "same version", version: "containerd github.com/containerd/containerd/v2 " + ContainerdVersion, want: false},
-		{name: "newer version", version: "containerd v2.4.0", want: false},
+		{name: "newer version", version: "containerd v99.0.0", want: false},
 		{name: "unrecognized version", version: "unknown", want: true},
 	}
 

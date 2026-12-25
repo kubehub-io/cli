@@ -27,8 +27,8 @@ func TestGvisorVersionAtLeast(t *testing.T) {
 		want    bool
 	}{
 		{"runsc version release-20261116.0", false},
-		{"release-20261130.0", true},
-		{"runsc version release-20261207.2", true},
+		{GvisorMinimumRelease, true},
+		{"runsc version " + GvisorMinimumRelease, true},
 		{"unknown", false},
 	}
 	for _, tt := range tests {
