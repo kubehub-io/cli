@@ -219,6 +219,23 @@ These flags are available on every command, in any position
 - `cluster create --from-json` is a deprecated alias of `--from-spec`
   and remains supported; it warns on stderr.
 
+## Component version tracking
+
+Pinned runtime components are re-scanned regularly (with the biweekly
+module updates) and adjusted per component strategy — not simply
+"latest everything":
+
+| Component | Strategy | Current pin |
+|---|---|---|
+| containerd | LTS line: stay on 2.3.x, take its max patch | 2.3.9 |
+| runc | Previous minor at max patch (upstream `latest-1` support tier: security + significant fixes) | 1.5.4 |
+| crictl | Aligned with the mainline Kubernetes version | v1.37.0 (1.37.x) |
+| gVisor | Installs from the `latest` channel; minimum-release security floor raised to the latest release at scan time | release-20261225.0 floor |
+| smolvm | Fast-evolving: previous minor at its max patch (let the newest minor bake) | 1.44.3 |
+
+Pins live in `pkg/kubehubcli/const.go`. Kubelet/kubectl versions are not
+pinned here — they follow the cluster's advertised component version.
+
 ## Development
 
 ```sh

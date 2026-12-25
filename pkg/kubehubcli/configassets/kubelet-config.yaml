@@ -27,6 +27,7 @@ resolvConf: {{.ResolvConfFile}}
 rotateCertificates: false
 serverTLSBootstrap: false
 staticPodPath: {{.StaticPodPath}}
+nodeLeaseDurationSeconds: 90
 featureGates:
 {{range $name, $enabled := .FeatureGates}}  {{$name}}: {{$enabled}}
 {{end}}
