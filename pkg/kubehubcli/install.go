@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -189,6 +190,20 @@ func mergeNodeLabels(existing, changes map[string]string, gvisorEnabled, smolvmE
 	return labels
 }
 
+// Host-side seams for the already-joined join reconcile path, so tests can
+// exercise it without touching the host. Production defaults are the real
+// implementations, mirroring the var seams in cmd/kubehubcli/cmd_node.go.
+var (
+	detectHostForJoin               = DetectHost
+	ensureRuncForJoin               = EnsureRunc
+	refreshContainerdForJoin        = RefreshContainerd
+	refreshCrictlForJoin            = RefreshCrictl
+	installGvisorForJoin            = InstallGvisor
+	installSmolvmForJoin            = InstallSmolvm
+	refreshNodeConfigurationForJoin = refreshNodeConfiguration
+	refreshBootstrapOnlyForJoin     = refreshBootstrapOnlyNodeConfiguration
+)
+
 func JoinCluster(opts *JoinOptions) error {
 	ctx := context.Background()
 
@@ -230,7 +245,7 @@ func JoinCluster(opts *JoinOptions) error {
 	clusterResp.Body.Close()
 	slog.Info(fmt.Sprintf("Cluster %s found", opts.ClusterName))
 
-	return joinNodeToCluster(client, authHeader, opts, &clusterInfo)
+	return joinNodeToCluster(client, authHeader, opts, &clusterInfo, true)
 }
 
 func JoinClusterWithCluster(opts *JoinOptions, clusterInfo *v202611.Cluster) error {
@@ -254,10 +269,15 @@ func JoinClusterWithCluster(opts *JoinOptions, clusterInfo *v202611.Cluster) err
 		return nil
 	}
 
-	return joinNodeToCluster(client, authHeader, opts, clusterInfo)
+	return joinNodeToCluster(client, authHeader, opts, clusterInfo, false)
 }
 
-func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorFn, opts *JoinOptions, clusterInfo *v202611.Cluster) error {
+// joinNodeToCluster joins this host to a cluster. reconcileIfAlreadyJoined is
+// true only for `node join` (JoinCluster): a host that already joined is then
+// reconciled against the target cluster instead of erroring. The setup path
+// (JoinClusterWithCluster) passes false so creating a new cluster on an
+// already-joined host stays an error, as before.
+func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorFn, opts *JoinOptions, clusterInfo *v202611.Cluster, reconcileIfAlreadyJoined bool) error {
 	slog.Info("=== Joining Cluster ===")
 	slog.Info(fmt.Sprintf("Cluster: %s", opts.ClusterName))
 
@@ -267,13 +287,17 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 	}
 	slog.Info(fmt.Sprintf("Hostname: %s", hostname))
 
-	info, err := DetectHost()
+	info, err := detectHostForJoin()
 	if err != nil {
 		return fmt.Errorf("detect host: %w", err)
 	}
 
 	if info.Kubelet != nil && info.Kubelet.Bootstrap == "yes" {
-		return fmt.Errorf("host already joined to a cluster. Clean up first")
+		if !reconcileIfAlreadyJoined {
+			return fmt.Errorf("host already joined to a cluster. Clean up first")
+		}
+		slog.Info("Host is already joined to a cluster; reconciling its configuration instead of joining again")
+		return reconcileAlreadyJoinedNode(client, authHeader, opts, clusterInfo, info, hostname)
 	}
 
 	if opts.BootstrapOnly {
@@ -384,48 +408,9 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 		return fmt.Errorf("get node failed: %s", errMsg)
 	}
 
-	var bootstrapSecret v202611.BootstrapSecretResponse
-	{
-		const maxAttempts = 30
-		var lastErr error
-		waitMsg := opts.WaitMessage
-		if waitMsg == "" {
-			waitMsg = "Retrying bootstrap"
-		}
-
-		for attempt := 0; attempt < maxAttempts; attempt++ {
-			if attempt > 0 {
-				wait := time.Duration(attempt*2) * time.Second
-				slog.Info(fmt.Sprintf("%s in %v (attempt %d/%d)...", waitMsg, wait, attempt+1, maxAttempts))
-				time.Sleep(wait)
-			}
-
-			bootstrapResp, err := client.BootstrapNode(ctx, opts.ClusterName, hostname, authHeader)
-			if err != nil {
-				lastErr = fmt.Errorf("bootstrap node: %w", err)
-				continue
-			}
-
-			if bootstrapResp.StatusCode != http.StatusOK {
-				bootstrapResp.Body.Close()
-				lastErr = fmt.Errorf("bootstrap failed: %s", v202611.ParseErrorResponse(bootstrapResp))
-				continue
-			}
-
-			if err := json.NewDecoder(bootstrapResp.Body).Decode(&bootstrapSecret); err != nil {
-				bootstrapResp.Body.Close()
-				lastErr = fmt.Errorf("decode bootstrap response: %w", err)
-				continue
-			}
-			bootstrapResp.Body.Close()
-
-			lastErr = nil
-			break
-		}
-
-		if lastErr != nil {
-			return lastErr
-		}
+	bootstrapSecret, err := bootstrapNodeWithRetry(ctx, client, authHeader, opts.ClusterName, hostname, opts.WaitMessage)
+	if err != nil {
+		return err
 	}
 
 	slog.Info("Node bootstrapped successfully!")
@@ -546,6 +531,289 @@ func joinNodeToCluster(client *v202611.Client, authHeader v202611.RequestEditorF
 	}
 	slog.Info("Kubelet has been started. Check status with: systemctl status kubelet")
 	slog.Info("=== Join Complete ===")
+	return nil
+}
+
+// bootstrapNodeWithRetry fetches the node bootstrap secret, retrying while
+// the node registration propagates. Shared by the fresh join path and the
+// bootstrap-only already-joined reconcile path.
+func bootstrapNodeWithRetry(ctx context.Context, client *v202611.Client, authHeader v202611.RequestEditorFn, clusterName, hostname, waitMessage string) (v202611.BootstrapSecretResponse, error) {
+	var bootstrapSecret v202611.BootstrapSecretResponse
+
+	const maxAttempts = 30
+	var lastErr error
+	waitMsg := waitMessage
+	if waitMsg == "" {
+		waitMsg = "Retrying bootstrap"
+	}
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			wait := time.Duration(attempt*2) * time.Second
+			slog.Info(fmt.Sprintf("%s in %v (attempt %d/%d)...", waitMsg, wait, attempt+1, maxAttempts))
+			time.Sleep(wait)
+		}
+
+		bootstrapResp, err := client.BootstrapNode(ctx, clusterName, hostname, authHeader)
+		if err != nil {
+			lastErr = fmt.Errorf("bootstrap node: %w", err)
+			continue
+		}
+
+		if bootstrapResp.StatusCode != http.StatusOK {
+			bootstrapResp.Body.Close()
+			lastErr = fmt.Errorf("bootstrap failed: %s", v202611.ParseErrorResponse(bootstrapResp))
+			continue
+		}
+
+		if err := json.NewDecoder(bootstrapResp.Body).Decode(&bootstrapSecret); err != nil {
+			bootstrapResp.Body.Close()
+			lastErr = fmt.Errorf("decode bootstrap response: %w", err)
+			continue
+		}
+		bootstrapResp.Body.Close()
+
+		lastErr = nil
+		break
+	}
+
+	if lastErr != nil {
+		return bootstrapSecret, lastErr
+	}
+	return bootstrapSecret, nil
+}
+
+// reconcileAlreadyJoinedNode handles `node join` on a host that is already
+// joined to a cluster: instead of erroring, it verifies the node is registered
+// in the target cluster and refreshes its configuration and software, like
+// `node reconcile`. A node that is not registered in the target cluster, or
+// whose registered IP differs from this host, fails rather than overwriting
+// another cluster's setup blindly.
+func reconcileAlreadyJoinedNode(client *v202611.Client, authHeader v202611.RequestEditorFn, opts *JoinOptions, clusterInfo *v202611.Cluster, info *HostInfo, hostname string) error {
+	ctx := context.Background()
+
+	if opts.BootstrapOnly {
+		opts.InstallGvisor = false
+		opts.InstallSmolvm = false
+		if err := requireKubeletInstalled(info); err != nil {
+			return err
+		}
+		slog.Info("Bootstrap-only mode: kubelet is pre-installed; skipping network setup and all software installation")
+	}
+
+	nodeIP := opts.NodeIP
+	if nodeIP != "" {
+		slog.Info(fmt.Sprintf("Validating IP: %s", nodeIP))
+		if err := ValidateNodeIP(nodeIP); err != nil {
+			return fmt.Errorf("node IP validation: %w", err)
+		}
+		slog.Info("IP validated successfully")
+	} else if info != nil && len(info.HostIPs) > 0 {
+		nodeIP = info.HostIPs[0]
+	}
+
+	getResp, err := client.GetNode(ctx, opts.ClusterName, hostname, authHeader)
+	if err != nil {
+		return fmt.Errorf("get node: %w", err)
+	}
+
+	var existingNode v202611.Node
+	switch getResp.StatusCode {
+	case http.StatusOK:
+		if err := json.NewDecoder(getResp.Body).Decode(&existingNode); err != nil {
+			getResp.Body.Close()
+			return fmt.Errorf("decode existing node: %w", err)
+		}
+		getResp.Body.Close()
+	case http.StatusNotFound:
+		getResp.Body.Close()
+		return fmt.Errorf("host is already joined to a cluster but node %s was not found in cluster %s: this host appears to be joined to a different cluster (or its registration here was removed); run 'kubehubcli reset' on this host and re-join, or join the cluster this host is already joined to", hostname, opts.ClusterName)
+	default:
+		errMsg := v202611.ParseErrorResponse(getResp)
+		getResp.Body.Close()
+		return fmt.Errorf("get node failed: %s", errMsg)
+	}
+
+	var existingIP string
+	if existingNode.Spec != nil && existingNode.Spec.Meta != nil && existingNode.Spec.Meta.Ipv4 != nil {
+		existingIP = *existingNode.Spec.Meta.Ipv4
+	}
+	if existingIP != nodeIP {
+		return fmt.Errorf("node %s already exists with IP %s, cannot join with IP %s.", hostname, existingIP, nodeIP)
+	}
+	slog.Info("Node already registered with matching IP; reconciling its configuration")
+
+	var existingLabels map[string]string
+	if existingNode.Spec != nil && existingNode.Spec.Meta != nil && existingNode.Spec.Meta.Labels != nil {
+		existingLabels = *existingNode.Spec.Meta.Labels
+	}
+	labels := mergeNodeLabels(existingLabels, opts.Labels, opts.InstallGvisor, opts.InstallSmolvm)
+
+	var existingAnnotations map[string]string
+	if existingNode.Spec != nil && existingNode.Spec.Annotations != nil {
+		existingAnnotations = *existingNode.Spec.Annotations
+	}
+	// Annotations use the same merge semantics as labels, including "-key"
+	// removals, just without the runtime labels mergeNodeLabels can add.
+	annotations := mergeNodeLabels(existingAnnotations, opts.Annotations, false, false)
+
+	labelsChanged := !maps.Equal(existingLabels, labels)
+	annotationsChanged := !maps.Equal(existingAnnotations, annotations)
+
+	componentVersion := ResolveClusterComponentVersion(clusterInfo)
+	var plan JoinPlan
+	if opts.BootstrapOnly {
+		plan = newJoinPlan(info, opts, nil, false)
+	} else {
+		plan = NewReconcilePlan(info, opts.InstallGvisor, componentVersion)
+		if opts.InstallSmolvm {
+			plan.Software = append(plan.Software, JoinPlanItem{Summary: "smolvm runtime (containerd-shim-smolvm-v2)"})
+		}
+	}
+	plan.Title = "NODE JOIN RECONCILE PLAN"
+	if err := confirmJoinPlan(plan); err != nil {
+		return err
+	}
+
+	if opts.BootstrapOnly {
+		if err := refreshBootstrapOnlyForJoin(ctx, client, authHeader, opts, clusterInfo, hostname, labels); err != nil {
+			return fmt.Errorf("refresh node configuration (bootstrap-only): %w", err)
+		}
+	} else {
+		if err := ensureRuncForJoin(info); err != nil {
+			return fmt.Errorf("ensure runc: %w", err)
+		}
+		if err := refreshCrictlForJoin(info); err != nil {
+			return fmt.Errorf("refresh crictl: %w", err)
+		}
+		if err := refreshContainerdForJoin(info); err != nil {
+			return fmt.Errorf("refresh containerd: %w", err)
+		}
+		if opts.InstallGvisor {
+			if err := installGvisorForJoin(); err != nil {
+				return err
+			}
+		}
+		if opts.InstallSmolvm {
+			if err := installSmolvmForJoin(); err != nil {
+				return err
+			}
+		}
+		if err := refreshNodeConfigurationForJoin(ctx, client, authHeader, opts.ClusterName, hostname, labels, opts.ContainerRuntimeEndpoint); err != nil {
+			return fmt.Errorf("refresh node configuration: %w", err)
+		}
+	}
+
+	if labelsChanged || annotationsChanged {
+		nodeMeta := &v202611.NodeInfo{Labels: &labels}
+		var osName, arch *string
+		var hardware *v202611.HardwareInfo
+		var taints *[]v202611.Taint
+		if existingNode.Spec != nil {
+			osName = existingNode.Spec.Os
+			arch = existingNode.Spec.Arch
+			hardware = existingNode.Spec.Hardware
+			taints = existingNode.Spec.Taints
+			if existingNode.Spec.Meta != nil {
+				nodeMeta.Ipv4 = existingNode.Spec.Meta.Ipv4
+			}
+		}
+		nodeName := &hostname
+		if existingNode.Metadata != nil && existingNode.Metadata.Name != nil {
+			nodeName = existingNode.Metadata.Name
+		}
+		nodeRequest := v202611.Node{
+			Metadata: &v202611.NodeMetadata{
+				Name: nodeName,
+			},
+			Spec: &v202611.NodeSpec{
+				Os:          osName,
+				Arch:        arch,
+				Hardware:    hardware,
+				Taints:      taints,
+				Meta:        nodeMeta,
+				Annotations: ptrMap(annotations),
+			},
+		}
+
+		var nodeETag string
+		if existingNode.Metadata != nil && existingNode.Metadata.Etag != nil {
+			nodeETag = *existingNode.Metadata.Etag
+		}
+		putResp, err := client.UpdateNode(ctx, opts.ClusterName, hostname, nodeRequest, authHeader, func(ctx context.Context, req *http.Request) error {
+			if nodeETag != "" {
+				req.Header.Set("If-Match", nodeETag)
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("update node: %w", err)
+		}
+		if putResp.StatusCode != http.StatusOK && putResp.StatusCode != http.StatusNoContent {
+			errMsg := v202611.ParseErrorResponse(putResp)
+			putResp.Body.Close()
+			return fmt.Errorf("update node failed: %s", errMsg)
+		}
+		putResp.Body.Close()
+		slog.Info("Node registration updated with reconciled labels/annotations")
+	}
+
+	if !opts.BootstrapOnly {
+		if opts.InstallGvisor {
+			GvisorRuntimeClassHint()
+		}
+		if opts.InstallSmolvm {
+			SmolvmRuntimeClassHint()
+		}
+	}
+	slog.Info(fmt.Sprintf("Node %s reconciled in cluster %s", hostname, opts.ClusterName))
+	slog.Info("=== Join Complete ===")
+	return nil
+}
+
+// refreshBootstrapOnlyNodeConfiguration refreshes PKI, kubelet and
+// control-plane kubeconfigs, the kubelet config, and static pods for an
+// already-joined host under --bootstrap-only, then restarts kubelet. It
+// installs no software, mirroring the bootstrap-only fresh join path. The
+// kubelet config preserves an existing container-runtime endpoint unless
+// opts.ContainerRuntimeEndpoint overrides it (see
+// resolveContainerRuntimeEndpoint).
+func refreshBootstrapOnlyNodeConfiguration(ctx context.Context, client *v202611.Client, authHeader v202611.RequestEditorFn, opts *JoinOptions, clusterInfo *v202611.Cluster, hostname string, labels map[string]string) error {
+	bootstrapSecret, err := bootstrapNodeWithRetry(ctx, client, authHeader, opts.ClusterName, hostname, opts.WaitMessage)
+	if err != nil {
+		return err
+	}
+	slog.Info("Node bootstrapped successfully!")
+	slog.Info(fmt.Sprintf("Cluster DNS: %s", ptrStr(bootstrapSecret.ClusterDNS)))
+
+	if err := storeCerts(bootstrapSecret); err != nil {
+		return fmt.Errorf("store certs: %w", err)
+	}
+
+	podCIDR, serviceCIDR, kubeDNSDefaultIP := resolveClusterCIDRs(clusterInfo)
+	componentVersion := ResolveClusterComponentVersion(clusterInfo)
+	controllerImage := fmt.Sprintf("registry.k8s.io/kube-controller-manager:%s", componentVersion)
+	schedulerImage := fmt.Sprintf("registry.k8s.io/kube-scheduler:%s", componentVersion)
+
+	if _, err := generateKubeletConfig(hostname, ptrStr(bootstrapSecret.ClusterDNS), kubeDNSDefaultIP, bootstrapSecret.ComponentConfig, opts.ContainerRuntimeEndpoint); err != nil {
+		return fmt.Errorf("generate kubelet config: %w", err)
+	}
+
+	if err := generateSchedulerKubeconfig(ptrStr(bootstrapSecret.ClusterDNS)); err != nil {
+		return fmt.Errorf("generate scheduler kubeconfig: %w", err)
+	}
+
+	if err := generateControllerManagerKubeconfig(ptrStr(bootstrapSecret.ClusterDNS)); err != nil {
+		return fmt.Errorf("generate controller-manager kubeconfig: %w", err)
+	}
+
+	if err := createStaticPods(podCIDR, serviceCIDR, controllerImage, schedulerImage, bootstrapSecret.ComponentConfig); err != nil {
+		return fmt.Errorf("create static pods: %w", err)
+	}
+
+	if err := restartKubeletForBootstrap(labels); err != nil {
+		return fmt.Errorf("restart kubelet: %w", err)
+	}
 	return nil
 }
 
@@ -894,8 +1162,17 @@ func createStaticPods(podCIDR, serviceCIDR, controllerImage, schedulerImage stri
 }
 
 // RefreshNodeConfiguration regenerates node-local kubelet and control-plane
-// configuration from the current cluster bootstrap data.
+// configuration from the current cluster bootstrap data. It preserves the
+// container-runtime endpoint already recorded in the kubelet config.
 func RefreshNodeConfiguration(ctx context.Context, client *v202611.Client, authHeader v202611.RequestEditorFn, clusterName, nodeName string, labels map[string]string) error {
+	return refreshNodeConfiguration(ctx, client, authHeader, clusterName, nodeName, labels, "")
+}
+
+// refreshNodeConfiguration is RefreshNodeConfiguration with an explicit
+// container-runtime endpoint override: empty preserves the endpoint already
+// in the kubelet config (see resolveContainerRuntimeEndpoint), a set value
+// (e.g. from `node join --container-runtime-endpoint`) is written through.
+func refreshNodeConfiguration(ctx context.Context, client *v202611.Client, authHeader v202611.RequestEditorFn, clusterName, nodeName string, labels map[string]string, containerRuntimeEndpoint string) error {
 	clusterResp, err := client.GetCluster(ctx, clusterName, authHeader)
 	if err != nil {
 		return fmt.Errorf("get cluster for config refresh: %w", err)
@@ -944,7 +1221,7 @@ func RefreshNodeConfiguration(ctx context.Context, client *v202611.Client, authH
 	controllerImage := fmt.Sprintf("registry.k8s.io/kube-controller-manager:%s", componentVersion)
 	schedulerImage := fmt.Sprintf("registry.k8s.io/kube-scheduler:%s", componentVersion)
 
-	kubeletChanged, err := generateKubeletConfig(nodeName, ptrStr(bootstrapSecret.ClusterDNS), kubeDNSIP, bootstrapSecret.ComponentConfig, "")
+	kubeletChanged, err := generateKubeletConfig(nodeName, ptrStr(bootstrapSecret.ClusterDNS), kubeDNSIP, bootstrapSecret.ComponentConfig, containerRuntimeEndpoint)
 	if err != nil {
 		return fmt.Errorf("refresh kubelet config: %w", err)
 	}
