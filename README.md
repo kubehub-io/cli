@@ -35,7 +35,7 @@ sudo install -m 0755 kubehubcli /usr/local/bin/kubehubcli
 kubehubcli --version
 ```
 
-Or build from source (Go 1.26+):
+Or build from source (Go 1.27+):
 
 ```sh
 go build -o kubehubcli ./cmd/kubehubcli
