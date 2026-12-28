@@ -159,6 +159,30 @@ type JoinOptions struct {
 	ContainerRuntimeEndpoint string
 }
 
+// ReconcileOptions describes the desired optional-runtime state for
+// `node reconcile`. gVisor is on by default: InstallGvisor is set unless
+// DisableGvisor (--disable-gvisor) is passed, in which case gVisor is
+// uninstalled. smolvm is opt-in: InstallSmolvm (--install-smolvm) installs
+// it, DisableSmolvm (--disable-smolvm) uninstalls it, and both false leaves
+// smolvm state (and any existing runtime/smolvm label) untouched.
+type ReconcileOptions struct {
+	InstallGvisor bool
+	DisableGvisor bool
+	InstallSmolvm bool
+	DisableSmolvm bool
+}
+
+// Validate rejects contradictory runtime toggles.
+func (o ReconcileOptions) Validate() error {
+	if o.InstallGvisor && o.DisableGvisor {
+		return fmt.Errorf("--install-gvisor and --disable-gvisor cannot both be set")
+	}
+	if o.InstallSmolvm && o.DisableSmolvm {
+		return fmt.Errorf("--install-smolvm and --disable-smolvm cannot both be set")
+	}
+	return nil
+}
+
 // MergeNodeLabels applies label changes to an existing label set. A label
 // argument beginning with "-" removes that label; all other arguments ensure
 // the label has the requested value.
@@ -166,10 +190,42 @@ func MergeNodeLabels(existing, changes map[string]string, gvisorEnabled bool) ma
 	return mergeNodeLabels(existing, changes, gvisorEnabled, false)
 }
 
+// MergeReconcileNodeLabels is the label merge for `node reconcile`: like
+// MergeNodeLabels, but a disabled runtime loses its label even if it was
+// previously present on the node, while a left-alone runtime (both flags
+// false, only possible for smolvm) keeps any existing label.
+func MergeReconcileNodeLabels(existing, changes map[string]string, opts ReconcileOptions) map[string]string {
+	labels := applyNodeLabelChanges(existing, changes)
+	switch {
+	case opts.DisableGvisor:
+		delete(labels, "runtime/gvisor")
+	case opts.InstallGvisor:
+		labels["runtime/gvisor"] = "enabled"
+	}
+	switch {
+	case opts.DisableSmolvm:
+		delete(labels, "runtime/smolvm")
+	case opts.InstallSmolvm:
+		labels["runtime/smolvm"] = "enabled"
+	}
+	return labels
+}
+
 // mergeNodeLabels is MergeNodeLabels plus the opt-in smolvm runtime label.
 // Labels reach the node both via API registration (Node spec meta) and via
 // the kubelet service --node-labels cmdline, mirroring runtime/gvisor.
 func mergeNodeLabels(existing, changes map[string]string, gvisorEnabled, smolvmEnabled bool) map[string]string {
+	labels := applyNodeLabelChanges(existing, changes)
+	if gvisorEnabled {
+		labels["runtime/gvisor"] = "enabled"
+	}
+	if smolvmEnabled {
+		labels["runtime/smolvm"] = "enabled"
+	}
+	return labels
+}
+
+func applyNodeLabelChanges(existing, changes map[string]string) map[string]string {
 	labels := make(map[string]string, len(existing)+len(changes)+2)
 	for key, value := range existing {
 		labels[key] = value
@@ -180,12 +236,6 @@ func mergeNodeLabels(existing, changes map[string]string, gvisorEnabled, smolvmE
 			continue
 		}
 		labels[key] = value
-	}
-	if gvisorEnabled {
-		labels["runtime/gvisor"] = "enabled"
-	}
-	if smolvmEnabled {
-		labels["runtime/smolvm"] = "enabled"
 	}
 	return labels
 }

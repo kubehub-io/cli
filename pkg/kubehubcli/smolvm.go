@@ -200,6 +200,64 @@ func InstallSmolvm() error {
 	return nil
 }
 
+// smolvmUninstallPaths lists the files installSmolvm places on the host:
+// the containerd shim, the agent-rootfs/lib symlinks beside the shim (in
+// GvisorBinDir, where the shim resolves them), and the smolvm state dir.
+func smolvmUninstallPaths() []string {
+	return []string{
+		SmolvmShimBinaryPath,
+		filepath.Join(GvisorBinDir, "agent-rootfs"),
+		filepath.Join(GvisorBinDir, "lib"),
+		SmolvmStateDir,
+	}
+}
+
+func removeSmolvmFiles() error {
+	return removePaths(smolvmUninstallPaths()...)
+}
+
+// uninstallSmolvmRuntime removes the smolvm containerd handler block and
+// the smolvm files from this host. It does not restart containerd; callers
+// that need the handler gone live must call ensureContainerd afterwards.
+func uninstallSmolvmRuntime() error {
+	slog.Info("--- Uninstalling smolvm ---")
+
+	if err := removeContainerdRuntimeBlock(ContainerdConfigPath, smolvmConfigRangeRegex, "smolvm"); err != nil {
+		return err
+	}
+	if err := removeSmolvmFiles(); err != nil {
+		return err
+	}
+	slog.Info("smolvm uninstalled")
+	return nil
+}
+
+// UninstallSmolvm removes smolvm from this host: it deletes the smolvm
+// containerd handler block, the shim, the agent-rootfs/lib symlinks beside
+// the shim and the smolvm state, then restarts containerd so the handler
+// is gone. It is the day-2 entry point mirroring InstallSmolvm, used by
+// `node reconcile --disable-smolvm`. It is idempotent when smolvm is absent.
+func UninstallSmolvm() error {
+	info, err := DetectHost()
+	if err != nil {
+		return fmt.Errorf("detect host: %w", err)
+	}
+
+	if info.Containerd == nil {
+		return fmt.Errorf("containerd is not installed on this host, cannot remove the smolvm runtime handler")
+	}
+
+	if err := uninstallSmolvmRuntime(); err != nil {
+		return err
+	}
+
+	if err := ensureContainerd(); err != nil {
+		return fmt.Errorf("ensure containerd: %w", err)
+	}
+
+	return nil
+}
+
 // SmolvmRuntimeClassHint logs how to opt workloads into the smolvm runtime.
 func SmolvmRuntimeClassHint() {
 	slog.Info("smolvm is installed. Enable it per workload with a RuntimeClass:")
@@ -213,13 +271,9 @@ func configureContainerdSmolvm(info *HostInfo) error {
 
 	plugin := containerdCRICPlugin(info.Containerd)
 
-	if err := backupContainerdConfig(); err != nil {
-		return err
-	}
-
 	// Drop a previously managed block so re-running join stays idempotent.
-	if err := RunCmdCapture("sed", "-i", smolvmConfigRangeRegex, ContainerdConfigPath); err != nil {
-		return fmt.Errorf("remove previous smolvm config: %w", err)
+	if err := removeContainerdRuntimeBlock(ContainerdConfigPath, smolvmConfigRangeRegex, "smolvm"); err != nil {
+		return err
 	}
 
 	section := renderContainerdSmolvmRuntime(plugin)

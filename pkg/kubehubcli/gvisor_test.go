@@ -107,3 +107,89 @@ func TestVerifySHA512(t *testing.T) {
 func TestGvisorInstalled(t *testing.T) {
 	require.False(t, gvisorInstalled())
 }
+
+func TestGvisorUninstallPaths(t *testing.T) {
+	require.Equal(t, []string{
+		RunscBinaryPath,
+		RunscShimBinaryPath,
+		filepath.Join(GvisorBinDir, "gvisor-bin"),
+		RunscConfigPath,
+	}, gvisorUninstallPaths())
+}
+
+func TestRemoveContainerdRuntimeBlock(t *testing.T) {
+	withEUID(t, 0)
+
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := "# base containerd config\n" +
+		renderContainerdGvisorRuntime(containerdCRICPluginV2) +
+		renderContainerdSmolvmRuntime(containerdCRICPluginV2)
+	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
+
+	// Removing the gVisor block leaves the base config and smolvm block.
+	require.NoError(t, removeContainerdRuntimeBlock(configPath, gvisorConfigRangeRegex, "gvisor"))
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), gvisorConfigBeginMarker)
+	require.NotContains(t, string(data), "runtimes.runsc")
+	require.Contains(t, string(data), "# base containerd config")
+	require.Contains(t, string(data), smolvmConfigBeginMarker)
+	require.Contains(t, string(data), "runtimes.smolvm")
+
+	// Idempotent: removing an absent block succeeds and changes nothing,
+	// and the once-per-day backup still holds the original content.
+	require.NoError(t, removeContainerdRuntimeBlock(configPath, gvisorConfigRangeRegex, "gvisor"))
+	dataAgain, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(data), string(dataAgain))
+
+	backups, err := filepath.Glob(configPath + ".*.bak")
+	require.NoError(t, err)
+	require.Len(t, backups, 1)
+	backup, err := os.ReadFile(backups[0])
+	require.NoError(t, err)
+	require.Contains(t, string(backup), gvisorConfigBeginMarker)
+	require.Contains(t, string(backup), smolvmConfigBeginMarker)
+
+	// A missing config file is a no-op, not an error.
+	missingPath := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, removeContainerdRuntimeBlock(missingPath, gvisorConfigRangeRegex, "gvisor"))
+
+	// Removing the smolvm block leaves only the base config.
+	require.NoError(t, removeContainerdRuntimeBlock(configPath, smolvmConfigRangeRegex, "smolvm"))
+	data, err = os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), smolvmConfigBeginMarker)
+	require.Contains(t, string(data), "# base containerd config")
+}
+
+func TestRemovePaths(t *testing.T) {
+	withEUID(t, 0)
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "runsc")
+	require.NoError(t, os.WriteFile(file, []byte("binary"), 0o755))
+	tree := filepath.Join(dir, "gvisor-bin")
+	require.NoError(t, os.MkdirAll(tree, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tree, "gvisor_sentry"), []byte("sentry"), 0o755))
+	// A symlink beside a shim, like smolvm's agent-rootfs/lib links: the
+	// link must go, its target must survive (state is removed separately).
+	target := filepath.Join(dir, "state", "lib")
+	require.NoError(t, os.MkdirAll(target, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(target, "libfoo.so"), []byte("lib"), 0o644))
+	link := filepath.Join(dir, "lib")
+	require.NoError(t, os.Symlink(target, link))
+	missing := filepath.Join(dir, "does-not-exist")
+
+	require.NoError(t, removePaths(file, tree, link, missing))
+
+	for _, path := range []string{file, tree, link} {
+		_, err := os.Lstat(path)
+		require.ErrorIs(t, err, os.ErrNotExist, path)
+	}
+	_, err := os.Stat(filepath.Join(target, "libfoo.so"))
+	require.NoError(t, err, "symlink target must survive link removal")
+
+	// Idempotent on already-removed paths.
+	require.NoError(t, removePaths(file, tree, link, missing))
+}

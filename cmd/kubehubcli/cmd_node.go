@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 
@@ -235,12 +236,36 @@ func nodeDeleteCmd(cfg *kubehubcli.Config) *cobra.Command {
 // Host-side seams so tests can exercise reconcile without touching the host.
 var (
 	installGvisorOnHost     = kubehubcli.InstallGvisor
+	uninstallGvisorOnHost   = kubehubcli.UninstallGvisor
+	installSmolvmOnHost     = kubehubcli.InstallSmolvm
+	uninstallSmolvmOnHost   = kubehubcli.UninstallSmolvm
 	detectHostOnNode        = kubehubcli.DetectHost
 	ensureRuncOnNode        = kubehubcli.EnsureRunc
 	refreshContainerdOnNode = kubehubcli.RefreshContainerd
 	refreshCrictlOnNode     = kubehubcli.RefreshCrictl
 	refreshConfigOnNode     = kubehubcli.RefreshNodeConfiguration
 )
+
+// reconcileOptionsFromCmd builds the runtime toggles for `node reconcile`
+// from its flags: gVisor is on by default (--disable-gvisor uninstalls it),
+// smolvm is opt-in (--install-smolvm installs, --disable-smolvm uninstalls,
+// neither leaves it untouched).
+func reconcileOptionsFromCmd(cmd *cobra.Command) (kubehubcli.ReconcileOptions, error) {
+	disableGvisor, _ := cmd.Flags().GetBool("disable-gvisor")
+	installSmolvm, _ := cmd.Flags().GetBool("install-smolvm")
+	disableSmolvm, _ := cmd.Flags().GetBool("disable-smolvm")
+
+	opts := kubehubcli.ReconcileOptions{
+		InstallGvisor: !disableGvisor,
+		DisableGvisor: disableGvisor,
+		InstallSmolvm: installSmolvm,
+		DisableSmolvm: disableSmolvm,
+	}
+	if err := opts.Validate(); err != nil {
+		return kubehubcli.ReconcileOptions{}, err
+	}
+	return opts, nil
+}
 
 func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 	cmd := &cobra.Command{
@@ -249,8 +274,10 @@ func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			cluster, _ := cmd.Flags().GetString("cluster")
 			node, _ := cmd.Flags().GetString("node")
-			disableGvisor, _ := cmd.Flags().GetBool("disable-gvisor")
-			installGvisor := !disableGvisor
+			reconcileOpts, err := reconcileOptionsFromCmd(cmd)
+			if err != nil {
+				errorExit("%v", err)
+			}
 			labelChanges := getMapFlag(cmd, "label")
 			if cluster == "" || node == "" {
 				cmd.Help()
@@ -302,7 +329,7 @@ func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 			if err != nil {
 				errorExit("detect host: %v", err)
 			}
-			plan := kubehubcli.NewReconcilePlan(info, installGvisor, kubeletVersion)
+			plan := kubehubcli.NewReconcilePlanWithOptions(info, reconcileOpts, kubeletVersion)
 			if err := kubehubcli.ConfirmReconcilePlan(plan); err != nil {
 				errorExit("%v", err)
 			}
@@ -316,9 +343,22 @@ func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 			if err := refreshContainerdOnNode(info); err != nil {
 				errorExit("refresh containerd: %v", err)
 			}
-			if installGvisor {
+			if reconcileOpts.DisableGvisor {
+				if err := uninstallGvisorOnHost(); err != nil {
+					errorExit("uninstall gvisor: %v", err)
+				}
+			} else if reconcileOpts.InstallGvisor {
 				if err := installGvisorOnHost(); err != nil {
 					errorExit("%v", err)
+				}
+			}
+			if reconcileOpts.InstallSmolvm {
+				if err := installSmolvmOnHost(); err != nil {
+					errorExit("install smolvm: %v", err)
+				}
+			} else if reconcileOpts.DisableSmolvm {
+				if err := uninstallSmolvmOnHost(); err != nil {
+					errorExit("uninstall smolvm: %v", err)
 				}
 			}
 
@@ -326,45 +366,51 @@ func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 			if nodeInfo.Spec != nil && nodeInfo.Spec.Meta != nil && nodeInfo.Spec.Meta.Labels != nil {
 				existingLabels = *nodeInfo.Spec.Meta.Labels
 			}
-			labels := kubehubcli.MergeNodeLabels(existingLabels, labelChanges, installGvisor)
+			labels := kubehubcli.MergeReconcileNodeLabels(existingLabels, labelChanges, reconcileOpts)
 			if err := refreshConfigOnNode(ctx, client, authHeader, cluster, node, labels); err != nil {
 				errorExit("refresh config: %v", err)
 			}
-			var nodeMeta *v202611.NodeInfo
-			if nodeInfo.Spec != nil && nodeInfo.Spec.Meta != nil {
-				nodeMeta = &v202611.NodeInfo{Ipv4: nodeInfo.Spec.Meta.Ipv4, Labels: &labels}
-			} else {
-				nodeMeta = &v202611.NodeInfo{Labels: &labels}
-			}
-			nodeRequest := v202611.Node{
-				Metadata: &v202611.NodeMetadata{
-					Name: nodeInfo.Metadata.Name,
-				},
-				Spec: &v202611.NodeSpec{
-					Os:   nodeInfo.Spec.Os,
-					Arch: nodeInfo.Spec.Arch,
-					Meta: nodeMeta,
-				},
-			}
-
-			var nodeETag string
-			if nodeInfo.Metadata != nil && nodeInfo.Metadata.Etag != nil {
-				nodeETag = *nodeInfo.Metadata.Etag
-			}
-
-			putResp, err := client.UpdateNode(ctx, cluster, node, nodeRequest, authHeader, func(ctx context.Context, req *http.Request) error {
-				if nodeETag != "" {
-					req.Header.Set("If-Match", nodeETag)
+			// Only update the node registration (etag-guarded) when the
+			// merged labels actually changed, e.g. a disabled runtime's
+			// label being removed. The kubelet --node-labels already
+			// reflects the merged labels via RefreshNodeConfiguration.
+			if !maps.Equal(existingLabels, labels) {
+				var nodeMeta *v202611.NodeInfo
+				if nodeInfo.Spec != nil && nodeInfo.Spec.Meta != nil {
+					nodeMeta = &v202611.NodeInfo{Ipv4: nodeInfo.Spec.Meta.Ipv4, Labels: &labels}
+				} else {
+					nodeMeta = &v202611.NodeInfo{Labels: &labels}
 				}
-				return nil
-			})
-			if err != nil {
-				errorExit("put node: %v", err)
-			}
-			defer putResp.Body.Close()
+				nodeRequest := v202611.Node{
+					Metadata: &v202611.NodeMetadata{
+						Name: nodeInfo.Metadata.Name,
+					},
+					Spec: &v202611.NodeSpec{
+						Os:   nodeInfo.Spec.Os,
+						Arch: nodeInfo.Spec.Arch,
+						Meta: nodeMeta,
+					},
+				}
 
-			if putResp.StatusCode != http.StatusOK && putResp.StatusCode != http.StatusNoContent {
-				errorExit("%s", v202611.ParseErrorResponse(putResp))
+				var nodeETag string
+				if nodeInfo.Metadata != nil && nodeInfo.Metadata.Etag != nil {
+					nodeETag = *nodeInfo.Metadata.Etag
+				}
+
+				putResp, err := client.UpdateNode(ctx, cluster, node, nodeRequest, authHeader, func(ctx context.Context, req *http.Request) error {
+					if nodeETag != "" {
+						req.Header.Set("If-Match", nodeETag)
+					}
+					return nil
+				})
+				if err != nil {
+					errorExit("put node: %v", err)
+				}
+				defer putResp.Body.Close()
+
+				if putResp.StatusCode != http.StatusOK && putResp.StatusCode != http.StatusNoContent {
+					errorExit("%s", v202611.ParseErrorResponse(putResp))
+				}
 			}
 
 			slog.Info(fmt.Sprintf("Node %s reconciled successfully", node))
@@ -372,7 +418,9 @@ func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 	}
 	cmd.Flags().String("cluster", "", "Cluster name (required)")
 	cmd.Flags().String("node", "", "Node name (required)")
-	cmd.Flags().Bool("disable-gvisor", false, "Do not install gVisor (runsc) on this host or register the runsc containerd runtime handler (day-2)")
+	cmd.Flags().Bool("disable-gvisor", false, "Uninstall gVisor (runsc) from this host: remove its containerd handler, binaries, sidecars and config, and the runtime/gvisor label (day-2; default is to install/upgrade gVisor)")
+	cmd.Flags().Bool("install-smolvm", false, "Opt-in: install the smolvm KVM sandbox runtime (containerd shim) on this host, register its containerd handler, and label the node runtime/smolvm=enabled (day-2)")
+	cmd.Flags().Bool("disable-smolvm", false, "Uninstall the smolvm KVM sandbox runtime from this host: remove its containerd handler, shim and state, and the runtime/smolvm label (day-2)")
 	cmd.Flags().StringArray("label", nil, "Node label (key=value to ensure, -key to remove; can be repeated)")
 	cmd.MarkFlagRequired("cluster")
 	cmd.MarkFlagRequired("node")
