@@ -126,6 +126,110 @@ func TestNewReconcilePlanOmitsCurrentKubelet(t *testing.T) {
 	require.NotContains(t, output.String(), "kubelet")
 }
 
+// stubRuntimeInstalledForPlan replaces the host runtime probes used by
+// the reconcile plan so plan tests are hermetic.
+func stubRuntimeInstalledForPlan(t *testing.T, gvisor, smolvm bool) {
+	t.Helper()
+	origGvisor := gvisorInstalledForPlan
+	origSmolvm := smolvmInstalledForPlan
+	t.Cleanup(func() {
+		gvisorInstalledForPlan = origGvisor
+		smolvmInstalledForPlan = origSmolvm
+	})
+	gvisorInstalledForPlan = func() bool { return gvisor }
+	smolvmInstalledForPlan = func() bool { return smolvm }
+}
+
+func findPlanItem(t *testing.T, plan JoinPlan, summary string) JoinPlanItem {
+	t.Helper()
+	for _, item := range plan.Software {
+		if item.Summary == summary {
+			return item
+		}
+	}
+	t.Fatalf("plan has no software item %q (items: %+v)", summary, plan.Software)
+	return JoinPlanItem{}
+}
+
+func TestNewReconcilePlanWithOptionsGvisorUninstall(t *testing.T) {
+	plan := NewReconcilePlanWithOptions(&HostInfo{}, ReconcileOptions{DisableGvisor: true}, "v1.37.3")
+
+	item := findPlanItem(t, plan, "Uninstall gVisor runtime (runsc)")
+	require.Contains(t, item.Description, "will fail after removal")
+	require.Contains(t, item.Description, "RuntimeClass")
+
+	var output strings.Builder
+	require.NoError(t, plan.writeTo(&output))
+	require.Contains(t, output.String(), "Uninstall gVisor runtime (runsc)")
+}
+
+func TestNewReconcilePlanWithOptionsGvisorInstall(t *testing.T) {
+	stubRuntimeInstalledForPlan(t, false, false)
+
+	plan := NewReconcilePlanWithOptions(&HostInfo{}, ReconcileOptions{InstallGvisor: true}, "v1.37.3")
+
+	item := findPlanItem(t, plan, "Install gVisor runtime (runsc)")
+	require.Contains(t, item.Description, "Download the latest runsc")
+}
+
+func TestNewReconcilePlanWithOptionsSmolvmInstall(t *testing.T) {
+	stubRuntimeInstalledForPlan(t, false, false)
+
+	plan := NewReconcilePlanWithOptions(&HostInfo{}, ReconcileOptions{InstallSmolvm: true}, "v1.37.3")
+
+	item := findPlanItem(t, plan, "Install smolvm runtime (containerd-shim-smolvm-v2)")
+	require.Contains(t, item.Description, "runtime/smolvm=enabled")
+
+	var output strings.Builder
+	require.NoError(t, plan.writeTo(&output))
+	require.Contains(t, output.String(), "Install smolvm runtime (containerd-shim-smolvm-v2)")
+}
+
+func TestNewReconcilePlanWithOptionsSmolvmUninstall(t *testing.T) {
+	plan := NewReconcilePlanWithOptions(&HostInfo{}, ReconcileOptions{DisableSmolvm: true}, "v1.37.3")
+
+	item := findPlanItem(t, plan, "Uninstall smolvm runtime (containerd-shim-smolvm-v2)")
+	require.Contains(t, item.Description, "will fail after removal")
+	require.Contains(t, item.Description, "RuntimeClass")
+	require.Contains(t, item.Description, SmolvmStateDir)
+}
+
+func TestNewReconcilePlanWithOptionsLeavesSmolvmAlone(t *testing.T) {
+	stubRuntimeInstalledForPlan(t, true, true)
+
+	plan := NewReconcilePlanWithOptions(&HostInfo{}, ReconcileOptions{InstallGvisor: true}, "v1.37.3")
+
+	for _, item := range plan.Software {
+		require.NotContains(t, item.Summary, "smolvm")
+		require.NotContains(t, item.Summary, "Uninstall")
+	}
+}
+
+func TestNewReconcilePlanLegacyWrapperHasNoUninstallItems(t *testing.T) {
+	stubRuntimeInstalledForPlan(t, true, true)
+
+	plan := NewReconcilePlan(&HostInfo{}, false, "v1.37.3")
+
+	for _, item := range plan.Software {
+		require.NotContains(t, item.Summary, "Uninstall")
+		require.NotContains(t, item.Summary, "gVisor")
+		require.NotContains(t, item.Summary, "smolvm")
+	}
+}
+
+func TestReconcileOptionsValidateConflict(t *testing.T) {
+	err := ReconcileOptions{InstallSmolvm: true, DisableSmolvm: true}.Validate()
+	require.ErrorContains(t, err, "--install-smolvm")
+	require.ErrorContains(t, err, "--disable-smolvm")
+
+	err = ReconcileOptions{InstallGvisor: true, DisableGvisor: true}.Validate()
+	require.ErrorContains(t, err, "--disable-gvisor")
+
+	require.NoError(t, ReconcileOptions{InstallGvisor: true}.Validate())
+	require.NoError(t, ReconcileOptions{DisableSmolvm: true}.Validate())
+	require.NoError(t, ReconcileOptions{}.Validate())
+}
+
 func TestNewJoinPlanSmolvmSoftwareItem(t *testing.T) {
 	info := &HostInfo{
 		Runc:       &BinaryInfo{Version: "runc version " + RuncVersion},

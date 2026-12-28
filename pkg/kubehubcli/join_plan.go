@@ -220,11 +220,31 @@ func newJoinPlan(info *HostInfo, opts *JoinOptions, preflight *PreflightResult, 
 	return plan
 }
 
+// Host-side seams so reconcile plan tests can run without the real
+// runtimes on the test host.
+var (
+	gvisorInstalledForPlan = gvisorInstalled
+	smolvmInstalledForPlan = smolvmInstalled
+)
+
 // NewReconcilePlan describes the host-side changes that `node reconcile`
-// applies. A node that has already joined only needs its software refreshed, so
-// the plan mirrors the software section of the join plan instead of repeating
-// the one-time network and kubelet configuration.
+// applies with the pre-smolvm-toggle semantics: gVisor is installed or
+// upgraded when installGvisor is set, and smolvm is left alone. Callers
+// that need uninstall/smolvm toggles should use
+// NewReconcilePlanWithOptions. A node that has already joined only needs
+// its software refreshed, so the plan mirrors the software section of the
+// join plan instead of repeating the one-time network and kubelet
+// configuration.
 func NewReconcilePlan(info *HostInfo, installGvisor bool, targetKubeletVersion string) JoinPlan {
+	return NewReconcilePlanWithOptions(info, ReconcileOptions{InstallGvisor: installGvisor}, targetKubeletVersion)
+}
+
+// NewReconcilePlanWithOptions is NewReconcilePlan driven by ReconcileOptions:
+// enabling a runtime shows an install/update item, disabling one shows an
+// explicit uninstall item warning that workloads using its RuntimeClass
+// will fail after removal. Callers must Validate the options first; the
+// plan itself cannot return an error.
+func NewReconcilePlanWithOptions(info *HostInfo, opts ReconcileOptions, targetKubeletVersion string) JoinPlan {
 	plan := JoinPlan{Title: "NODE RECONCILE PLAN"}
 	runc := runcPlanItem(info)
 	if runc.Description != "No update needed" {
@@ -287,7 +307,12 @@ func NewReconcilePlan(info *HostInfo, installGvisor bool, targetKubeletVersion s
 			})
 		}
 	}
-	if installGvisor && !gvisorInstalled() {
+	if opts.DisableGvisor {
+		plan.Software = append(plan.Software, JoinPlanItem{
+			Summary:     "Uninstall gVisor runtime (runsc)",
+			Description: "Remove the kubehubcli-managed runsc containerd handler, runsc binaries and sidecars, and runsc config; restart containerd and remove the runtime/gvisor label. Workloads using the gVisor RuntimeClass will fail after removal",
+		})
+	} else if opts.InstallGvisor && !gvisorInstalledForPlan() {
 		currentVersion := installedGvisorVersion()
 		summary := "Install gVisor runtime (runsc)"
 		if currentVersion != "" {
@@ -298,9 +323,20 @@ func NewReconcilePlan(info *HostInfo, installGvisor bool, targetKubeletVersion s
 			Description: fmt.Sprintf("Download the latest runsc, containerd shim and sidecars (minimum %s)", GvisorMinimumRelease),
 		})
 	}
+	if opts.DisableSmolvm {
+		plan.Software = append(plan.Software, JoinPlanItem{
+			Summary:     "Uninstall smolvm runtime (containerd-shim-smolvm-v2)",
+			Description: "Remove the kubehubcli-managed smolvm containerd handler, the containerd-shim-smolvm-v2 shim, the agent-rootfs/lib symlinks beside it, and " + SmolvmStateDir + " state; restart containerd and remove the runtime/smolvm label. Workloads using the smolvm RuntimeClass will fail after removal",
+		})
+	} else if opts.InstallSmolvm && !smolvmInstalledForPlan() {
+		plan.Software = append(plan.Software, JoinPlanItem{
+			Summary:     "Install smolvm runtime (containerd-shim-smolvm-v2)",
+			Description: fmt.Sprintf("Install smolvm %s KVM sandbox runtime, register its containerd handler, and label the node runtime/smolvm=enabled", SmolvmVersion),
+		})
+	}
 	plan.Config = append(plan.Config, JoinPlanItem{
 		Summary:     "Refresh config",
-		Description: "Apply requested node labels and update the node registration",
+		Description: "Apply requested node labels, update the node registration if labels changed, and remove labels of disabled runtimes",
 	})
 
 	return plan

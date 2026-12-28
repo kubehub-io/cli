@@ -70,3 +70,51 @@ func TestMergeNodeLabelsSmolvm(t *testing.T) {
 	labels = MergeNodeLabels(map[string]string{"runtime/smolvm": "enabled"}, nil, true)
 	require.Equal(t, "enabled", labels["runtime/smolvm"])
 }
+
+func TestMergeReconcileNodeLabels(t *testing.T) {
+	existing := map[string]string{
+		"zone":           "a",
+		"runtime/gvisor": "enabled",
+		"runtime/smolvm": "enabled",
+	}
+
+	// Disabling a runtime removes its label even when previously present.
+	labels := MergeReconcileNodeLabels(existing, nil, ReconcileOptions{DisableGvisor: true, DisableSmolvm: true})
+	require.NotContains(t, labels, "runtime/gvisor")
+	require.NotContains(t, labels, "runtime/smolvm")
+	require.Equal(t, "a", labels["zone"])
+
+	// Enabling a runtime sets its label.
+	labels = MergeReconcileNodeLabels(nil, nil, ReconcileOptions{InstallGvisor: true, InstallSmolvm: true})
+	require.Equal(t, "enabled", labels["runtime/gvisor"])
+	require.Equal(t, "enabled", labels["runtime/smolvm"])
+
+	// Leaving smolvm alone (both false) preserves its existing label,
+	// while the gVisor default-on toggle still applies.
+	labels = MergeReconcileNodeLabels(existing, nil, ReconcileOptions{InstallGvisor: true})
+	require.Equal(t, "enabled", labels["runtime/smolvm"])
+	require.Equal(t, "enabled", labels["runtime/gvisor"])
+
+	// Leaving both alone preserves both existing labels.
+	labels = MergeReconcileNodeLabels(existing, nil, ReconcileOptions{})
+	require.Equal(t, "enabled", labels["runtime/gvisor"])
+	require.Equal(t, "enabled", labels["runtime/smolvm"])
+
+	// A disable wins over an explicit label change for the same runtime,
+	// and ordinary -key removals still apply.
+	labels = MergeReconcileNodeLabels(existing,
+		map[string]string{"runtime/gvisor": "enabled", "-zone": ""},
+		ReconcileOptions{DisableGvisor: true})
+	require.NotContains(t, labels, "runtime/gvisor")
+	require.NotContains(t, labels, "zone")
+	require.Equal(t, "enabled", labels["runtime/smolvm"])
+}
+
+func TestSmolvmUninstallPaths(t *testing.T) {
+	require.Equal(t, []string{
+		SmolvmShimBinaryPath,
+		filepath.Join(GvisorBinDir, "agent-rootfs"),
+		filepath.Join(GvisorBinDir, "lib"),
+		SmolvmStateDir,
+	}, smolvmUninstallPaths())
+}

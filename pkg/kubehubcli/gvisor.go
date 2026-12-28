@@ -283,13 +283,9 @@ func configureContainerdGvisor(info *HostInfo) error {
 	}
 	slog.Info(fmt.Sprintf("runsc configuration written to %s", RunscConfigPath))
 
-	if err := backupContainerdConfig(); err != nil {
-		return err
-	}
-
 	// Drop a previously managed block so re-running join stays idempotent.
-	if err := RunCmdCapture("sed", "-i", gvisorConfigRangeRegex, ContainerdConfigPath); err != nil {
-		return fmt.Errorf("remove previous gvisor config: %w", err)
+	if err := removeContainerdRuntimeBlock(ContainerdConfigPath, gvisorConfigRangeRegex, "gvisor"); err != nil {
+		return err
 	}
 
 	section := renderContainerdGvisorRuntime(plugin)
@@ -341,9 +337,93 @@ func renderContainerdGvisorRuntime(plugin string) string {
 	return b.String()
 }
 
-// backupContainerdConfig keeps the pristine containerd config around. The
-// backup is only created once per day so repeated joins cannot overwrite the
-// original.
-func backupContainerdConfig() error {
-	return backupFileAsRoot(ContainerdConfigPath)
+// removeContainerdRuntimeBlock drops the kubehubcli-managed marker block
+// for a runtime (e.g. gVisor, smolvm) from the containerd config at
+// configPath. The config is backed up first (once per day, so repeated
+// runs cannot overwrite the original), then the marker-range is deleted
+// with sed. It is idempotent: a config without the block is left unchanged.
+func removeContainerdRuntimeBlock(configPath, rangeRegex, name string) error {
+	if err := backupFileAsRoot(configPath); err != nil {
+		return err
+	}
+	if _, err := os.Stat(configPath); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", configPath, err)
+	}
+	if err := RunCmdCapture("sed", "-i", rangeRegex, configPath); err != nil {
+		return fmt.Errorf("remove %s config block: %w", name, err)
+	}
+	return nil
+}
+
+// removePaths removes each path (file, symlink or directory tree) with
+// rm -rf, so missing paths are not an error. A symlink argument removes
+// the link itself, not its target.
+func removePaths(paths ...string) error {
+	for _, path := range paths {
+		if err := RunCmdCapture("rm", "-rf", path); err != nil {
+			return fmt.Errorf("remove %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// gvisorUninstallPaths lists the files installGvisor places on the host:
+// the runsc binary, the containerd shim, the gvisor-bin sidecar directory
+// (resolved relative to runsc), and the runsc shim config.
+func gvisorUninstallPaths() []string {
+	return []string{
+		RunscBinaryPath,
+		RunscShimBinaryPath,
+		filepath.Join(GvisorBinDir, "gvisor-bin"),
+		RunscConfigPath,
+	}
+}
+
+func removeGvisorFiles() error {
+	return removePaths(gvisorUninstallPaths()...)
+}
+
+// uninstallGvisorRuntime removes the runsc containerd handler block and
+// the gVisor files from this host. It does not restart containerd; callers
+// that need the handler gone live must call ensureContainerd afterwards.
+func uninstallGvisorRuntime() error {
+	slog.Info("--- Uninstalling gVisor ---")
+
+	if err := removeContainerdRuntimeBlock(ContainerdConfigPath, gvisorConfigRangeRegex, "gvisor"); err != nil {
+		return err
+	}
+	if err := removeGvisorFiles(); err != nil {
+		return err
+	}
+	slog.Info("gVisor uninstalled")
+	return nil
+}
+
+// UninstallGvisor removes gVisor from this host: it deletes the runsc
+// containerd handler block, the runsc binaries/sidecars and the runsc
+// config, then restarts containerd so the handler is gone. It is the
+// day-2 entry point mirroring InstallGvisor, used by `node reconcile
+// --disable-gvisor`. It is idempotent when gVisor is absent.
+func UninstallGvisor() error {
+	info, err := DetectHost()
+	if err != nil {
+		return fmt.Errorf("detect host: %w", err)
+	}
+
+	if info.Containerd == nil {
+		return fmt.Errorf("containerd is not installed on this host, cannot remove the runsc runtime handler")
+	}
+
+	if err := uninstallGvisorRuntime(); err != nil {
+		return err
+	}
+
+	if err := ensureContainerd(); err != nil {
+		return fmt.Errorf("ensure containerd: %w", err)
+	}
+
+	return nil
 }
