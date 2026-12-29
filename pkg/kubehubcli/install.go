@@ -245,6 +245,7 @@ func applyNodeLabelChanges(existing, changes map[string]string) map[string]strin
 // implementations, mirroring the var seams in cmd/kubehubcli/cmd_node.go.
 var (
 	detectHostForJoin               = DetectHost
+	ensureKernelSettingsForJoin     = EnsureKernelSettings
 	ensureRuncForJoin               = EnsureRunc
 	refreshContainerdForJoin        = RefreshContainerd
 	refreshCrictlForJoin            = RefreshCrictl
@@ -730,6 +731,9 @@ func reconcileAlreadyJoinedNode(client *v202611.Client, authHeader v202611.Reque
 			return fmt.Errorf("refresh node configuration (bootstrap-only): %w", err)
 		}
 	} else {
+		if err := ensureKernelSettingsForJoin(); err != nil {
+			return fmt.Errorf("ensure kernel settings: %w", err)
+		}
 		if err := ensureRuncForJoin(info); err != nil {
 			return fmt.Errorf("ensure runc: %w", err)
 		}
@@ -998,6 +1002,26 @@ func applySysctl() error {
 	}
 
 	slog.Info("sysctl settings applied")
+	return nil
+}
+
+// EnsureKernelSettings ensures the kernel module and sysctl settings a
+// fresh join applies (see applySysctl and reloadSysctl): it loads
+// br_netfilter first — the net.bridge.bridge-nf-call-* sysctls only exist
+// once the module is loaded — then writes and applies
+// /etc/sysctl.d/98-kubernetes.conf. It is idempotent, and a failure to
+// load the module or apply the settings is returned as an error so
+// `node reconcile` fails instead of reporting success on a broken node.
+// Persistence matches join: the sysctl file survives reboot, while join
+// loads the module at join time and writes no modules-load.d entry.
+func EnsureKernelSettings() error {
+	slog.Info("--- Ensuring Kubernetes kernel settings ---")
+	if err := execModprobe("modprobe", "br_netfilter"); err != nil {
+		return fmt.Errorf("load kernel module br_netfilter: %w", err)
+	}
+	if err := applySysctl(); err != nil {
+		return fmt.Errorf("apply sysctl: %w", err)
+	}
 	return nil
 }
 

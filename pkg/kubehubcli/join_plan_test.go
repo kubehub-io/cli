@@ -50,6 +50,22 @@ func TestNewReconcilePlanIncludesNeededSoftware(t *testing.T) {
 	require.Contains(t, text, "Refresh config")
 }
 
+func TestNewReconcilePlanIncludesKernelSettings(t *testing.T) {
+	plan := NewReconcilePlan(&HostInfo{}, false, "v1.37.3")
+
+	require.Contains(t, plan.System, JoinPlanItem{
+		Summary:     "Apply Kubernetes kernel settings",
+		Description: "/etc/sysctl.d/98-kubernetes.conf",
+	})
+
+	var output strings.Builder
+	require.NoError(t, plan.writeTo(&output))
+	text := output.String()
+	require.Contains(t, text, "SYSTEM SETUP")
+	require.Contains(t, text, "Apply Kubernetes kernel settings")
+	require.Contains(t, text, "/etc/sysctl.d/98-kubernetes.conf")
+}
+
 func TestNewReconcilePlanOmitsSatisfiedSoftware(t *testing.T) {
 	info := &HostInfo{
 		Runc:       &BinaryInfo{Version: "runc version " + RuncVersion},

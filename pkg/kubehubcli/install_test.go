@@ -157,6 +157,31 @@ func TestReloadSysctlBusyBoxNoFiles(t *testing.T) {
 	require.NoError(t, reloadSysctl())
 }
 
+func TestEnsureKernelSettingsSurfacesModprobeFailure(t *testing.T) {
+	origSysctl := execSysctl
+	origModprobe := execModprobe
+	t.Cleanup(func() {
+		execSysctl = origSysctl
+		execModprobe = origModprobe
+	})
+
+	var calls [][]string
+	execModprobe = func(args ...string) error {
+		calls = append(calls, args)
+		return fmt.Errorf("modprobe: FATAL: Module br_netfilter not found")
+	}
+	execSysctl = func(args ...string) error {
+		calls = append(calls, args)
+		return nil
+	}
+
+	err := EnsureKernelSettings()
+	require.ErrorContains(t, err, "load kernel module br_netfilter")
+	// The module load must be attempted first, and the sysctl settings
+	// must not be applied (or reported as applied) when it fails.
+	require.Equal(t, [][]string{{"modprobe", "br_netfilter"}}, calls)
+}
+
 func TestNormalizeContainerRuntimeEndpoint(t *testing.T) {
 	tests := []struct {
 		name string

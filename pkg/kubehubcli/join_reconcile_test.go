@@ -14,11 +14,12 @@ import (
 
 // joinReconcileStubs records which host-side reconcile steps ran.
 type joinReconcileStubs struct {
-	ensureRunc        int
-	refreshCrictl     int
-	refreshContainerd int
-	installGvisor     int
-	installSmolvm     int
+	ensureKernelSettings int
+	ensureRunc           int
+	refreshCrictl        int
+	refreshContainerd    int
+	installGvisor        int
+	installSmolvm        int
 
 	refreshConfig              int
 	refreshConfigLabels        map[string]string
@@ -34,6 +35,7 @@ func stubJoinReconcileHost(t *testing.T, info *HostInfo) *joinReconcileStubs {
 	t.Helper()
 
 	origDetect := detectHostForJoin
+	origEnsureKernelSettings := ensureKernelSettingsForJoin
 	origEnsureRunc := ensureRuncForJoin
 	origRefreshContainerd := refreshContainerdForJoin
 	origRefreshCrictl := refreshCrictlForJoin
@@ -43,6 +45,7 @@ func stubJoinReconcileHost(t *testing.T, info *HostInfo) *joinReconcileStubs {
 	origRefreshBootstrapOnly := refreshBootstrapOnlyForJoin
 	t.Cleanup(func() {
 		detectHostForJoin = origDetect
+		ensureKernelSettingsForJoin = origEnsureKernelSettings
 		ensureRuncForJoin = origEnsureRunc
 		refreshContainerdForJoin = origRefreshContainerd
 		refreshCrictlForJoin = origRefreshCrictl
@@ -54,6 +57,7 @@ func stubJoinReconcileHost(t *testing.T, info *HostInfo) *joinReconcileStubs {
 
 	stubs := &joinReconcileStubs{}
 	detectHostForJoin = func() (*HostInfo, error) { return info, nil }
+	ensureKernelSettingsForJoin = func() error { stubs.ensureKernelSettings++; return nil }
 	ensureRuncForJoin = func(*HostInfo) error { stubs.ensureRunc++; return nil }
 	refreshContainerdForJoin = func(*HostInfo) error { stubs.refreshContainerd++; return nil }
 	refreshCrictlForJoin = func(*HostInfo) error { stubs.refreshCrictl++; return nil }
@@ -196,6 +200,7 @@ func TestJoinAlreadyJoinedHostReconciles(t *testing.T) {
 
 	require.Equal(t, 1, st.getNodeCalls)
 	require.Equal(t, 0, st.createCalls, "reconcile must not re-create the node")
+	require.Equal(t, 1, stubs.ensureKernelSettings)
 	require.Equal(t, 1, stubs.ensureRunc)
 	require.Equal(t, 1, stubs.refreshCrictl)
 	require.Equal(t, 1, stubs.refreshContainerd)
@@ -240,6 +245,7 @@ func TestJoinAlreadyJoinedBootstrapOnlyReconcilesWithoutInstalls(t *testing.T) {
 
 	require.False(t, opts.InstallGvisor, "bootstrap-only forces gVisor off")
 	require.False(t, opts.InstallSmolvm, "bootstrap-only forces smolvm off")
+	require.Equal(t, 0, stubs.ensureKernelSettings)
 	require.Equal(t, 0, stubs.ensureRunc)
 	require.Equal(t, 0, stubs.refreshCrictl)
 	require.Equal(t, 0, stubs.refreshContainerd)

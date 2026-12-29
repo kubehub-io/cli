@@ -235,15 +235,16 @@ func nodeDeleteCmd(cfg *kubehubcli.Config) *cobra.Command {
 
 // Host-side seams so tests can exercise reconcile without touching the host.
 var (
-	installGvisorOnHost     = kubehubcli.InstallGvisor
-	uninstallGvisorOnHost   = kubehubcli.UninstallGvisor
-	installSmolvmOnHost     = kubehubcli.InstallSmolvm
-	uninstallSmolvmOnHost   = kubehubcli.UninstallSmolvm
-	detectHostOnNode        = kubehubcli.DetectHost
-	ensureRuncOnNode        = kubehubcli.EnsureRunc
-	refreshContainerdOnNode = kubehubcli.RefreshContainerd
-	refreshCrictlOnNode     = kubehubcli.RefreshCrictl
-	refreshConfigOnNode     = kubehubcli.RefreshNodeConfiguration
+	installGvisorOnHost        = kubehubcli.InstallGvisor
+	uninstallGvisorOnHost      = kubehubcli.UninstallGvisor
+	installSmolvmOnHost        = kubehubcli.InstallSmolvm
+	uninstallSmolvmOnHost      = kubehubcli.UninstallSmolvm
+	detectHostOnNode           = kubehubcli.DetectHost
+	ensureKernelSettingsOnNode = kubehubcli.EnsureKernelSettings
+	ensureRuncOnNode           = kubehubcli.EnsureRunc
+	refreshContainerdOnNode    = kubehubcli.RefreshContainerd
+	refreshCrictlOnNode        = kubehubcli.RefreshCrictl
+	refreshConfigOnNode        = kubehubcli.RefreshNodeConfiguration
 )
 
 // reconcileOptionsFromCmd builds the runtime toggles for `node reconcile`
@@ -334,6 +335,9 @@ func nodeReconcileCmd(cfg *kubehubcli.Config) *cobra.Command {
 				errorExit("%v", err)
 			}
 
+			if err := ensureKernelSettingsOnNode(); err != nil {
+				errorExit("ensure kernel settings: %v", err)
+			}
 			if err := ensureRuncOnNode(info); err != nil {
 				errorExit("ensure runc: %v", err)
 			}

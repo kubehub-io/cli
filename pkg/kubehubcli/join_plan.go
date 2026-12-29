@@ -234,7 +234,9 @@ var (
 // NewReconcilePlanWithOptions. A node that has already joined only needs
 // its software refreshed, so the plan mirrors the software section of the
 // join plan instead of repeating the one-time network and kubelet
-// configuration.
+// configuration. The one-time kernel settings a fresh join applies are
+// repeated: reconcile re-ensures them idempotently so a node whose module
+// or sysctls drifted (or were never applied) gets fixed.
 func NewReconcilePlan(info *HostInfo, installGvisor bool, targetKubeletVersion string) JoinPlan {
 	return NewReconcilePlanWithOptions(info, ReconcileOptions{InstallGvisor: installGvisor}, targetKubeletVersion)
 }
@@ -246,6 +248,9 @@ func NewReconcilePlan(info *HostInfo, installGvisor bool, targetKubeletVersion s
 // plan itself cannot return an error.
 func NewReconcilePlanWithOptions(info *HostInfo, opts ReconcileOptions, targetKubeletVersion string) JoinPlan {
 	plan := JoinPlan{Title: "NODE RECONCILE PLAN"}
+	plan.System = append(plan.System,
+		JoinPlanItem{Summary: "Apply Kubernetes kernel settings", Description: "/etc/sysctl.d/98-kubernetes.conf"},
+	)
 	runc := runcPlanItem(info)
 	if runc.Description != "No update needed" {
 		plan.Software = append(plan.Software, runc)
