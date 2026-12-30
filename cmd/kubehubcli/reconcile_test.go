@@ -151,6 +151,16 @@ func stubGvisorUninstall(t *testing.T, calls *int) {
 	}
 }
 
+func stubKernelSettings(t *testing.T, calls *int) {
+	t.Helper()
+	orig := ensureKernelSettingsOnNode
+	t.Cleanup(func() { ensureKernelSettingsOnNode = orig })
+	ensureKernelSettingsOnNode = func() error {
+		*calls++
+		return nil
+	}
+}
+
 func stubSmolvmInstall(t *testing.T, calls *int) {
 	t.Helper()
 	orig := installSmolvmOnHost
@@ -190,6 +200,7 @@ func stubReconcileHost(t *testing.T) *int {
 	t.Helper()
 
 	origDetect := detectHostOnNode
+	origEnsureKernelSettings := ensureKernelSettingsOnNode
 	origEnsureRunc := ensureRuncOnNode
 	origRefreshContainerd := refreshContainerdOnNode
 	origRefreshCrictl := refreshCrictlOnNode
@@ -199,6 +210,7 @@ func stubReconcileHost(t *testing.T) *int {
 	origUninstallSmolvm := uninstallSmolvmOnHost
 	t.Cleanup(func() {
 		detectHostOnNode = origDetect
+		ensureKernelSettingsOnNode = origEnsureKernelSettings
 		ensureRuncOnNode = origEnsureRunc
 		refreshContainerdOnNode = origRefreshContainerd
 		refreshCrictlOnNode = origRefreshCrictl
@@ -214,6 +226,7 @@ func stubReconcileHost(t *testing.T) *int {
 			Runc: &kubehubcli.BinaryInfo{Version: "runc version " + kubehubcli.RuncVersion},
 		}, nil
 	}
+	ensureKernelSettingsOnNode = func() error { return nil }
 	ensureRuncOnNode = func(info *kubehubcli.HostInfo) error {
 		runcCalls++
 		return nil
@@ -312,6 +325,31 @@ func TestNodeReconcileInstallsSoftwareByDefault(t *testing.T) {
 	}
 	if putCalls != 1 {
 		t.Fatalf("node update calls = %d, want 1", putCalls)
+	}
+}
+
+func TestNodeReconcileEnsuresKernelSettings(t *testing.T) {
+	withTestHome(t)
+	writeCachedToken(t)
+
+	var gvisorCalls, putCalls, kernelCalls int
+	stubGvisorInstall(t, &gvisorCalls)
+	stubReconcileHost(t)
+	stubKernelSettings(t, &kernelCalls)
+
+	srv := nodeReconcileServer(t, &putCalls)
+
+	cmd := nodeReconcileCmd(&kubehubcli.Config{Server: srv.URL})
+	cmd.SetArgs([]string{"--cluster", "pp2", "--node", "node1"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+
+	if kernelCalls != 1 {
+		t.Fatalf("kernel settings reconcile calls = %d, want 1", kernelCalls)
+	}
+	if gvisorCalls != 1 {
+		t.Fatalf("gVisor install calls = %d, want 1", gvisorCalls)
 	}
 }
 
